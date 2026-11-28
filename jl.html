@@ -198,7 +198,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.40</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.41</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -215,7 +215,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.40'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.41'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1752,6 +1752,58 @@ async function jlSpManda(m) {
   else SP.msg = '⏳ No sé si se cerró: toca de nuevo, no se duplica.';
   jlPinta(true);
 }
+/* ═══ [28-nov notte · v0.6.41 · 🛎 SALA V35 · J2 della lista dello stacco] «CERRAR IGUAL — DIRÉ POR QUÉ», PORTATO DA app_jl v1.44.11 (`cjCieIgualEnviar`) ═══
+   Esiste SOLO con pendientes (garzones con dinero en la mano, retiros sin sobre: `_cjPendientes` di app_jl) e SOLO a leva `caja_cierre_pendientes_on` del bordo:
+   oggi "0", quindi la card non si disegna, come in app_jl. Il turno si chiude da solo quando si apre il successivo (AUT-0597): questo è il gesto per
+   chiuderlo PRIMA con qualcosa in sospeso, scrivendo perché. Verbo `cierre_turno` su `/caja` con `cerrar_igual:true`, `motivo`, il PIN scritto DI NUOVO
+   (non quello della sessione: è una firma), `monto_declarado` = Σ dei sobres, `uid_gesto` coniato all'apertura e tenuto fino all'esito. Prima, i saldi:
+   «cerrar igual» NON salta una mesa a saldo (AUT-0666). Il motivo vuole 8 lettere (la regola di casa per ogni spiegazione; app_jl ne chiedeva 3). */
+var CI = { abierto: false, motivo: '', pin: '', turno: '', uid: '', vuelo: false, msg: '' };
+function ciOn() { return !DEMO && salLocale('caja_cierre_pendientes_on'); }
+function ciPend(st) { st = st || {}; var di = st.da_imbustare || { n: 0 }, prev = st.da_imbustare_prev || null;
+  return { sinSobre: (+di.n || 0) + (prev ? (+prev.n || 0) : 0), enMano: (st.meseros || []).filter(function (m) { return (+m.en_mano || 0) > 0; }) }; }
+function ciTurnoDef() { var h = 0; try { h = +new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).slice(11, 13); } catch (e) { h = new Date().getHours(); } return (h >= 6 && h < 17) ? 'AM' : 'PM'; }
+function ciCard(st) {
+  if (!ciOn() || !st) return ''; var p = ciPend(st);
+  if (!(p.sinSobre > 0 || p.enMano.length)) return '';
+  var h = '<div class="vetro alerta"><h4>Cierre del turno</h4>' +
+    p.enMano.map(function (m) { return '<p style="font-weight:700;color:var(--ink)">' + esc(m.mesero) + ' tiene ' + pesos(+m.en_mano || 0) + ' en la mano</p>'; }).join('') +
+    (p.sinSobre > 0 ? '<p style="font-weight:700;color:var(--ink)">' + p.sinSobre + (p.sinSobre === 1 ? ' retiro sin sobre' : ' retiros sin sobre') + '</p>' : '') +
+    '<p>Lo normal: retíralo y haz el sobre. El turno se cierra solo cuando se abre el siguiente.</p>';
+  if (!CI.abierto) return h + '<button class="azione" data-a="ciAbre">Cerrar igual — diré por qué</button></div>';
+  return h + '<p style="color:var(--ink);font-weight:700;margin-top:6px">Cerrar igual — di por qué</p>' +
+    '<div class="fila2">' + ['AM', 'PM'].map(function (t) { return '<button class="azione' + (CI.turno === t ? ' oro sel' : '') + '" data-a="ciTurno" data-k="' + t + '"' + (CI.vuelo ? ' disabled' : '') + '>Turno ' + t + '</button>'; }).join('') + '</div>' +
+    '<textarea id="ciMot" rows="3" placeholder="¿Por qué cierras así? (mínimo 8 letras)" style="display:block;width:100%;box-sizing:border-box;min-height:48px;font-size:16px;margin-top:6px">' + esc(CI.motivo) + '</textarea>' +
+    '<input id="ciPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Tu PIN, otra vez" style="display:block;width:100%;box-sizing:border-box;min-height:48px;font-size:16px;margin-top:6px">' +
+    (CI.msg ? '<p style="color:' + (CI.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700">' + esc(CI.msg) + '</p>' : '') +
+    '<div class="fila2"><button class="azione" data-a="ciNo"' + (CI.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione rojo" data-a="ciSi"' + (CI.vuelo ? ' disabled' : '') + '>' + (CI.vuelo ? '…' : 'Cerrar igual') + '</button></div>' +
+    '<p style="font-size:11px;color:var(--ink3)">Queda firmado a tu nombre. Alberto lo lee esta noche.</p></div>';
+}
+async function ciManda() {
+  if (CI.vuelo || !ciOn()) return;
+  var me = document.getElementById('ciMot'), pe = document.getElementById('ciPin');
+  CI.motivo = me ? String(me.value || '') : CI.motivo; var mot = CI.motivo.trim(), pin = pe ? String(pe.value || '').replace(/\D/g, '') : '';
+  if (!CI.turno) { CI.msg = 'Elige el turno (AM o PM).'; jlPinta(true); return; }
+  if (mot.length < 8) { CI.msg = 'Escribe por qué cierras así (mínimo 8 letras).'; jlPinta(true); return; }
+  if (pin.length < 4) { CI.msg = 'Escribe tu PIN.'; jlPinta(true); return; }
+  CI.vuelo = true; CI.msg = ''; jlPinta(true);
+  if (salFlag('saldo_sin_padron_on') === '1') {   // [AUT-0666] «cerrar igual» NO salta un saldo: con mesas a saldo non si chiude; lettura fallita ⇒ avvisa e non ferma
+    var c0 = new AbortController(), t0 = setTimeout(function () { c0.abort(); }, 5000), sd = null;
+    try { var r0 = await fetch(CFG.BORDE + '/saldi/' + encodeURIComponent(LOC_PG[CFG.LOCAL] || CFG.LOCAL), { headers: { 'x-borde-token': CFG.T }, cache: 'no-store', signal: c0.signal }); sd = await r0.json().catch(function () { return null; }); } catch (e) { sd = null; }
+    clearTimeout(t0);
+    if (sd && sd.ok === true && Array.isArray(sd.mesas) && sd.mesas.length) { CI.vuelo = false; CI.msg = '✋ Hay ' + sd.mesas.length + (sd.mesas.length === 1 ? ' mesa a saldo' : ' mesas a saldo') + ': el turno no se cierra con un resto sin dueño.'; jlPinta(true); return; }
+  }
+  if (!CI.uid) CI.uid = 'CJ-CIE-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  var monto = 0; ((CJ.st && CJ.st.sobres) || []).forEach(function (x) { monto += (+x.suma_ritiros || +x.suma_ritiri || 0); });
+  var r = null;
+  try { r = await cjPost({ verbo: 'cierre_turno', pin_jl: pin, turno: CI.turno, monto_declarado: monto, mesas_abiertas: [], warnings: [], cerrar_igual: true, motivo: mot, uid_gesto: CI.uid }); }
+  catch (e) { r = null; }
+  CI.vuelo = false;
+  if (r && r.ok && r.accodato) { CI = { abierto: false, motivo: '', pin: '', turno: '', uid: '', vuelo: false, msg: '' }; CJ.msg = '✓ Turno cerrado — Alberto lo ve esta noche'; cjGiro(); }
+  else if (r && (r.ok === false || r.error)) { CI.uid = ''; CI.msg = '✋ ' + ((typeof CJ_ERR !== 'undefined' && CJ_ERR[r.error]) || r.mensaje || r.motivo || r.error || 'No se pudo'); }
+  else CI.msg = '⏳ No sé si llegó: toca de nuevo, no se duplica.';
+  jlPinta(true);
+}
 /* ② la lista dei cierres e il retiro final */
 function cjCierres() {
   var gs = cjGarzones(), nC = gs.filter(function (n) { return cjCierre(n); }).length;
@@ -1797,7 +1849,7 @@ function caja() {
   if (cjEnRetiro() && cjListaRet().length) return h + cjRetiro(st);
   if (CJ.fin && !cjListaRet().length) CJ.fin = false;
   var sob = cjSobre(st);
-  return h + (sob ? cjEsitiLista() + sob : cjCierres()) + cpCard();   // [v0.6.32] le cuentas dei giorni passati
+  return h + (sob ? cjEsitiLista() + sob : cjCierres()) + ciCard(st) + cpCard();   // [v0.6.32] le cuentas dei giorni passati · [v0.6.41] J2
 }
 /* ═══ [28-nov · jl v0.6.32 · 🛎 SALA V35 · 🎛 V35 «I CONTI DEI GIORNI PASSATI SONO VIVI IN PG MA IL JL NON LI VEDE»] ═══
    Cinque conti vivi del 24-26 nov sulle mesas della casa (194-196, 82) e le prove 997/998: il JL non li vedeva e non poteva chiuderli. Qui una riga per
@@ -2758,6 +2810,10 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'cpPara') { CP.para = el.getAttribute('data-k'); jlPinta(true); }
   else if (a === 'cpNo') { CP.sel = null; CP.cod = ''; CP.msg = ''; jlPinta(true); }
   else if (a === 'cpSi') { cpCierra(); }
+  else if (a === 'ciAbre') { CI.abierto = true; CI.turno = CI.turno || ciTurnoDef(); CI.msg = ''; jlPinta(true); }   // [v0.6.41] J2
+  else if (a === 'ciTurno') { if (!CI.vuelo) { var _cm = document.getElementById('ciMot'); if (_cm) CI.motivo = _cm.value; CI.turno = el.getAttribute('data-k'); jlPinta(true); } }
+  else if (a === 'ciNo') { if (!CI.vuelo) { CI = { abierto: false, motivo: '', pin: '', turno: '', uid: '', vuelo: false, msg: '' }; jlPinta(true); } }
+  else if (a === 'ciSi') { ciManda(); }
   else if (a === 'spAbre') { SP.m = el.getAttribute('data-k'); SP.mot = ''; SP.msg = ''; jlPinta(true); }   // [v0.6.40] J1
   else if (a === 'spMot') { if (!SP.vuelo) { SP.mot = el.getAttribute('data-k'); SP.msg = ''; jlPinta(true); } }
   else if (a === 'spNo') { if (!SP.vuelo) { SP.m = ''; SP.mot = ''; SP.msg = ''; jlPinta(true); } }
