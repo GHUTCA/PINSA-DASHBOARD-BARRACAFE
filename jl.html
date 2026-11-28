@@ -198,7 +198,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.41</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.42</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -215,7 +215,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.41'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.42'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1719,13 +1719,14 @@ function cjSobre(st) {
    · il `pago_uid` nasce UNA volta per mesa e resta fino all'esito (app_jl lo rifaceva a ogni tocco: il bordo deduplica per uid);
    · niente `confirm()`: la scheda mostra mesa, consumo e motivo, e il bottone dice cosa fa. A leva spenta (`sin_pago_borde_on`): il bottone spento di ieri. */
 var JL_SP_MOT = [['se_fue_sin_pagar', 'Se fue sin pagar'], ['error_sistema', 'Error del sistema']];
-var SP = { m: '', mot: '', uid: {}, vuelo: false, msg: '' };
+var SP = { m: '', mot: '', uid: {}, mm: {}, vuelo: false, msg: '' };   // [v0.6.42] mm: il motivo del pago in sospeso, per mesa
 function jlSpOn() { return !DEMO && salLocale('sin_pago_borde_on') && !!(SES.pin && SES.codigo); }
 function jlSpRiga(x) {
   var m = String(x.m);
   if (SP.m !== m) return '<div class="fila2"><button class="azione" style="margin-top:4px" data-a="spAbre" data-k="' + esc(m) + '">Cerrar sin pago</button></div>';
   return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">Mesa ' + esc(m) + ' · ' + pesos(x.tot) + ' sin cobrar</p><p>¿Qué pasó?</p>' +
-    '<div class="fila2">' + JL_SP_MOT.map(function (o) { return '<button class="azione' + (SP.mot === o[0] ? ' oro sel' : '') + '" data-a="spMot" data-k="' + o[0] + '"' + (SP.vuelo ? ' disabled' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>' +
+    '<div class="fila2">' + JL_SP_MOT.map(function (o) { return '<button class="azione' + (SP.mot === o[0] ? ' oro sel' : '') + '" data-a="spMot" data-k="' + o[0] + '"' + (SP.vuelo || SP.uid[m] ? ' disabled' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>' +   // [v0.6.42] dopo «No sé» il motivo resta quello del primo tocco
+    (SP.uid[m] && !SP.vuelo ? '<p style="font-size:12px;color:var(--ink2)">Es el mismo cierre de antes: el motivo no cambia hasta saber si entró.</p>' : '') +
     (SP.msg ? '<p style="color:' + (SP.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700">' + esc(SP.msg) + '</p>' : '') +
     '<div class="fila2"><button class="azione" data-a="spNo"' + (SP.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione rojo" data-a="spSi" data-k="' + esc(m) + '"' + (SP.vuelo || !SP.mot ? ' disabled' : '') + '>' +
     (SP.vuelo ? '…' : 'Cerrar sin pago · ' + pesos(x.tot)) + '</button></div><p style="font-size:11px;color:var(--ink3)">Queda firmado a tu nombre, con el motivo. No es un descuento: la mesa no paga nada.</p></div>';
@@ -1735,7 +1736,8 @@ async function jlSpManda(m) {
   if (SP.vuelo || !jlSpOn()) return; var x = jlSpMesa(m);
   if (!x) { SP.msg = 'Ya no veo la mesa ' + m + ' abierta: mírala de nuevo.'; jlPinta(true); return; }
   if (!SP.mot) { SP.msg = 'Elige qué pasó.'; jlPinta(true); return; }
-  var k = m + '|' + SP.mot, uid = SP.uid[k] || ('SP-' + m + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)); SP.uid[k] = uid;
+  var k = m; if (SP.uid[k] && SP.mm[k]) SP.mot = SP.mm[k];   // [v0.6.42] il ritocco porta il motivo del primo
+  var uid = SP.uid[k] || ('SP-' + m + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)); SP.uid[k] = uid; SP.mm[k] = SP.mot;
   SP.vuelo = true; SP.msg = ''; jlPinta(true);
   var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000), j = null;
   try {
@@ -1745,9 +1747,9 @@ async function jlSpManda(m) {
     j = await r.json().catch(function () { return null; });
   } catch (e) { j = null; }
   clearTimeout(to); SP.vuelo = false;
-  if (j && j.ok === true) { delete SP.uid[k]; var txt = (JL_SP_MOT.filter(function (o) { return o[0] === SP.mot; })[0] || [0, ''])[1]; SP.m = ''; SP.mot = ''; SP.msg = '';
+  if (j && j.ok === true) { delete SP.uid[k]; delete SP.mm[k]; var txt = (JL_SP_MOT.filter(function (o) { return o[0] === SP.mot; })[0] || [0, ''])[1]; SP.m = ''; SP.mot = ''; SP.msg = '';
     CJ.msg = '✓ Mesa ' + m + ' cerrada sin pago · ' + txt; jlLeggi(); }
-  else if (j && j.ok === false) { if (j.definitivo || j.borde) delete SP.uid[k];
+  else if (j && j.ok === false) { if (j.definitivo || j.borde) { delete SP.uid[k]; delete SP.mm[k]; }
     SP.msg = '✋ ' + (/^pin_(jl_)?bloqueado/.test(String(j.error)) ? 'PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') : (j.mensaje || ({ pin_jl_invalido: 'Tu PIN no vale ahora: vuelve a entrar', codigo_turno: 'El código del turno no coincide: vuelve a entrar', motivo_sin_pago: 'Elige qué pasó' })[j.error] || j.error || 'No se pudo')); }
   else SP.msg = '⏳ No sé si se cerró: toca de nuevo, no se duplica.';
   jlPinta(true);
@@ -2814,8 +2816,8 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'ciTurno') { if (!CI.vuelo) { var _cm = document.getElementById('ciMot'); if (_cm) CI.motivo = _cm.value; CI.turno = el.getAttribute('data-k'); jlPinta(true); } }
   else if (a === 'ciNo') { if (!CI.vuelo) { CI = { abierto: false, motivo: '', pin: '', turno: '', uid: '', vuelo: false, msg: '' }; jlPinta(true); } }
   else if (a === 'ciSi') { ciManda(); }
-  else if (a === 'spAbre') { SP.m = el.getAttribute('data-k'); SP.mot = ''; SP.msg = ''; jlPinta(true); }   // [v0.6.40] J1
-  else if (a === 'spMot') { if (!SP.vuelo) { SP.mot = el.getAttribute('data-k'); SP.msg = ''; jlPinta(true); } }
+  else if (a === 'spAbre') { SP.m = el.getAttribute('data-k'); SP.mot = SP.mm[SP.m] || ''; SP.msg = ''; jlPinta(true); }   // [v0.6.40] J1
+  else if (a === 'spMot') { if (!SP.vuelo && !SP.uid[SP.m]) { SP.mot = el.getAttribute('data-k'); SP.msg = ''; jlPinta(true); } }
   else if (a === 'spNo') { if (!SP.vuelo) { SP.m = ''; SP.mot = ''; SP.msg = ''; jlPinta(true); } }
   else if (a === 'spSi') { jlSpManda(el.getAttribute('data-k')); }
   else if (a === 'cjCie') { CJ.cie = el.getAttribute('data-k'); CJ.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }
