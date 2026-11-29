@@ -77,7 +77,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-ap
 <div id="app"></div>
 <script>
 'use strict';
-var ESC_VER = 'escritorio v0.5.0';
+var ESC_VER = 'escritorio v0.5.1';
 var CFG = { BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev' };
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.get('demo') === '1';
@@ -284,7 +284,15 @@ async function escSuelta(id, files) {
    ③ i nomi (`preparada_por`, `decisa_por`) sono il nome visibile o null: con null il testo va senza nome.
    ② la captura: ⚙️ propone di NON archiviare l'immagine (dati bancari di terzi) e di scrivere in `comprobante` il NUMERO DI OPERAZIONE della banca.
       La decisione è di 🧾: finché non c'è, «Ya transferí» resta spento (ESC_TRANSF_ON). */
-var ESC_TRANSF_ON = false;   // ② si accende col sì di 🧾 alla proposta del numero di operazione
+var ESC_TRANSF_ON = false;   // ② 🧾 ha detto sì (07:55); si ACCENDE col 🎛, non qui (🧾: «accensione col 🎛, non con me»)
+/* i banchi da cui parte il bonifico di restituzione: ELENCO CHIUSO, minuscolo come vuole il bordo (`^[a-z]+-op-[0-9]{6,15}$`, ⚙️ @1f84d92).
+   🔎 L'elenco vero lo dà 💵 CTRL CTA CTE (dipende dall'empresa che ha ricevuto il pago Fintoc): oggi c'è solo Santander, quello dello storyboard. */
+var ESC_BANCOS = [{ v: 'santander', n: 'Santander' }];
+function escComprobante(banco, numero) {   // il numero: solo cifre, 6-15, dopo aver tolto spazi e punti (un RUT 12.345.678-9 non passa: ha il trattino)
+  var b = String(banco || '').toLowerCase(), n = String(numero || '').replace(/[\s.]/g, '');
+  if (!ESC_BANCOS.some(function (x) { return x.v === b; }) || !/^[0-9]{6,15}$/.test(n)) return null;
+  return b + '-op-' + n;
+}
 var ESC_DEV_LOCALI = ['BKS'];   // i locali con la devolución: oggi BKS (la leva DEVOLUCION_ON del bordo decide comunque)
 var ESC_DEV_TXT = {
   sin_permiso: 'Tu usuario no puede preparar ni aprobar devoluciones. Avísale a Alberto.',
@@ -293,11 +301,11 @@ var ESC_DEV_TXT = {
   en_curso: 'Esta devolución ya está en curso. Espera a que termine: no la toques de nuevo.',
   uid_inesperado: 'La lista cambió mientras la mirabas. La actualizamos: míralo de nuevo.',
   ya_devuelto: 'Este pago ya se devolvió. No hagas nada más.',
-  ya_decidida: 'Esta devolución ya está decidida. No hace falta hacer nada.',
+  ya_decidida: 'Esta devolución ya está decidida. No hace falta hacer nada.',   // col nome, quando c'è: escDevEsito
   misma_persona: 'No puedes aprobar una devolución que preparaste tú. La tiene que aprobar otra persona.',
   otro_aprobador: 'Esta transferencia la registra quien aprobó la devolución.',
   sin_fallida: 'Primero hay que intentar con Fintoc. La transferencia se registra solo si Fintoc no pudo.',
-  comprobante_invalido: 'No se pudo registrar la captura. Súbela de nuevo.',
+  comprobante_invalido: 'Ese número de operación no sirve. Cópialo tal como sale en la pantalla «Realizada» del banco.',
   pg_no_responde: 'No se pudo registrar y no salió plata. Inténtalo en unos minutos; si vuelve a pasar, avísale a Alberto.',
   sin_pay: 'No se pudo hablar con Fintoc y no salió plata. Inténtalo en unos minutos; si vuelve a pasar, avísale a Alberto.',
   fintoc_returned: 'Fintoc devolvió la plata, pero el banco del cliente la rechazó y volvió. Esto se resuelve a mano con Administración: avísale a Alberto.',
@@ -312,7 +320,7 @@ function escDevTesto(pd) {
   if (st === 'hecha') return { k: 'ok', t: '✓ Devuelto · ' + (d.medio === 'transferencia' ? 'por transferencia' : 'Fintoc'), s: 'Se devolvieron ' + y + ' a la misma cuenta. El JL ya lo ve como devuelto.' };
   if (st === 'preparada') return { k: 'va', t: 'Preparada · por aprobar', s: (d.preparada_por ? 'La preparó ' + d.preparada_por + (d.preparada_ts ? ' el ' + escDiaLocal(d.preparada_ts) + ' a las ' + hora(d.preparada_ts) : '') + '. ' : '') + 'Ahora la tiene que aprobar Alberto o Ale, con su PIN. Nunca quien la preparó.' };
   if (st === 'aprobada' || st === 'pendiente_verificar') return { k: 'va', t: 'Fintoc está procesando la devolución de ' + y, s: 'Vuelve a abrir esta página en unos minutos. No la apruebes de nuevo: no se devuelve dos veces.' };
-  if (st === 'fallida') return { k: 'no', t: '✗ Fintoc no pudo devolver ' + y, s: 'Quien aprobó transfiere ' + y + ' a la misma cuenta y escribe aquí el número de operación que da el banco.' };
+  if (st === 'fallida') return { k: 'no', t: '✗ Fintoc no pudo devolver ' + y, s: 'Transfiere ' + y + ' a la misma cuenta desde el banco y escribe aquí el número de operación que sale en la pantalla «Realizada». Lo registra quien aprobó.' };
   if (st === 'rechazada') return { k: 'ya', t: 'No se devuelve', s: 'La rechazó ' + (d.decisa_por || 'quien aprueba') + (d.decisa_ts ? ' el ' + escDiaLocal(d.decisa_ts) + ' a las ' + hora(d.decisa_ts) : '') + '. Si crees que sí corresponde, prepárala de nuevo o avísale a Alberto.' };
   return null;
 }
@@ -332,7 +340,8 @@ function escDevBottoni(pd) {
   }
   if (st === 'fallida') {
     if (!ESC_TRANSF_ON) return '<button class="btn" disabled>Ya transferí</button><div style="font-size:11.5px;color:var(--soft);margin-top:4px">Pronto: falta decidir cómo se registra la transferencia.</div>';
-    if (D.pin === 'transferencia') return '<div style="margin-top:6px"><input id="devOp_' + k + '" type="text" maxlength="60" autocomplete="off" placeholder="N.º de operación del banco" style="width:220px;padding:7px;border:1px solid var(--line);border-radius:6px;font:14px system-ui"></div>' + pinBox('transferencia', 'Registrar transferencia');
+    if (D.pin === 'transferencia') return '<div style="margin-top:6px">Banco: <select id="devBanco_' + k + '" style="padding:6px;border:1px solid var(--line);border-radius:6px;font:14px system-ui">' + ESC_BANCOS.map(function (b) { return '<option value="' + b.v + '">' + esc(b.n) + '</option>'; }).join('') + '</select>' +
+      ' N° de operación: <input id="devOp_' + k + '" type="text" inputmode="numeric" maxlength="25" autocomplete="off" style="width:160px;padding:7px;border:1px solid var(--line);border-radius:6px;font:14px system-ui"></div>' + pinBox('transferencia', 'Ya transferí');
     return '<a data-dev="abrir" data-v="transferencia" data-k="' + k + '" class="btn" style="padding:7px 12px">Ya transferí</a>';
   }
   return '';
@@ -359,6 +368,9 @@ function escDevEsito(r, pd) {
     return null;   // lo stato nuovo lo dice la lista riletta
   }
   /* 🧾 «14 VANNO, UNO VA CAMBIATO» (storyboard md5 73538142da): con sin_refund_id il POST a Fintoc È PARTITO, il denaro può essere uscito ⇒ il testo non promette niente */
+  var dd = (pd && pd.devolucion) || {};
+  if (r.error === 'ya_decidida' && dd.decisa_por) return { k: 'ya', t: 'Ya está decidida', s: 'Esta devolución ya la ' + (dd.decisione === 'rechazada' ? 'rechazó ' : 'aprobó ') + dd.decisa_por + '. No hace falta hacer nada.' };
+  if (r.error === 'otro_aprobador' && dd.decisa_por) return { k: 'no', t: '✗ No se pudo', s: 'Esta transferencia la registra quien aprobó la devolución (' + dd.decisa_por + ').' };
   if (r.error === 'sin_refund_id') return { k: 'va', t: 'Fintoc todavía no confirma', s: 'Fintoc todavía no confirma la devolución de ' + pesos(pd && pd.monto) + ': puede que ya haya salido. No la apruebes de nuevo. Revisa en el panel de Fintoc o vuelve a abrir en unos minutos.' };
   return { k: 'no', t: '✗ No se pudo', s: ESC_DEV_TXT[r.error] || r.mensaje || 'Inténtalo de nuevo; si vuelve a pasar, avísale a Alberto. No salió plata.' };
 }
@@ -369,9 +381,9 @@ async function escDevGesto(azione, pi) {
   if (azione === 'prepara') { body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi }; conBearer = true; }
   else if (azione === 'prepara_pin') body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi, pin_jl: pin };
   else if (azione === 'aprueba' || azione === 'rechaza') body = { gesto: 'aprueba', uid_gesto: d.preparada + (azione === 'aprueba' ? ':aprobada' : ':rechazada'), preparada: d.preparada, pin_jl: pin };
-  else if (azione === 'transferencia') { var op = String((document.getElementById('devOp_' + pi) || {}).value || '').trim().replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9._\-\/]{4,60}$/.test(op)) { D.res = { k: 'no', t: '✗ Falta el número de operación', s: 'Escribe el número de operación que da el banco en la transferencia (solo letras y números).' }; pinta(); return; }
-    body = { gesto: 'transferencia', uid_gesto: d.aprobada + ':transferencia:hecha', aprobada: d.aprobada, comprobante: 'op-' + op, pin_jl: pin }; }
+  else if (azione === 'transferencia') { var comp = escComprobante((document.getElementById('devBanco_' + pi) || {}).value, (document.getElementById('devOp_' + pi) || {}).value);
+    if (!comp) { D.res = { k: 'no', t: '✗ Revisa el número de operación', s: 'Son solo números (de 6 a 15), tal como salen en la pantalla «Realizada» del banco. Elige también el banco.' }; pinta(); return; }
+    body = { gesto: 'transferencia', uid_gesto: d.aprobada + ':transferencia:hecha', aprobada: d.aprobada, comprobante: comp, pin_jl: pin }; }
   else return;
   if (!conBearer && pin.length < 4) { D.res = { k: 'no', t: '✗ Falta el PIN', s: 'Escribe tu PIN de 4 números.' }; pinta(); return; }
   D.vuelo = true; D.res = { k: 'va', t: 'Enviando…', s: 'No cierres la página.' }; pinta();
@@ -577,7 +589,7 @@ function escDemoDev(b) {
     d.estado = 'preparada'; d.n++; d.preparada = att; d.ultimo_uid = att; d._por = b.pin_jl || 'mayra'; return { ok: true, uid_gesto: att, estado: 'preparada' }; }
   if (b.gesto === 'aprueba') { if (b.pin_jl === '1111' || b.pin_jl === d._por) return { ok: false, error: 'misma_persona' }; if (/:rechazada$/.test(b.uid_gesto)) { d.estado = 'rechazada'; return { ok: true, estado: 'rechazada' }; }
     d.aprobada = b.uid_gesto; d.estado = 'hecha'; d.medio = 'fintoc_refund'; return { ok: true, estado: 'hecha', refund_id: 're_demo' }; }
-  if (b.gesto === 'transferencia') { if (d.estado !== 'fallida') return { ok: false, error: 'sin_fallida' }; d.estado = 'hecha'; d.medio = 'transferencia'; return { ok: true, estado: 'hecha' }; }
+  if (b.gesto === 'transferencia') { if (d.estado !== 'fallida') return { ok: false, error: 'sin_fallida' }; if (!/^[a-z]+-op-[0-9]{6,15}$/.test(String(b.comprobante || ''))) return { ok: false, error: 'comprobante_invalido' }; d.estado = 'hecha'; d.medio = 'transferencia'; return { ok: true, estado: 'hecha' }; }
   if (b.gesto === 'verifica') return { ok: true, estado: 'pendiente_verificar' };
   return { ok: false, error: 'gesto_desconocido' };
 }
