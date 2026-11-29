@@ -77,7 +77,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-ap
 <div id="app"></div>
 <script>
 'use strict';
-var ESC_VER = 'escritorio v0.4.1';
+var ESC_VER = 'escritorio v0.5.0';
 var CFG = { BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev' };
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.get('demo') === '1';
@@ -164,7 +164,7 @@ var ESC_CARTELLA = { mp_estado: 'mp' };   // 🚚 «ⓐ, GIÀ DENTRO 73ab45d144�
 function escCart(c) { return ESC_CARTELLA[c] || c; }
 function escNormalizza(j) {
   if (!j || j._rete || j._status === 401 || j._status === 403 || !Array.isArray(j.filas)) return j;
-  var out = { _status: j._status, pie: j.pie || '', generado: j.generado || '', filas: [], pagos_dobles: Array.isArray(j.pagos_dobles) ? j.pagos_dobles.filter(function (p) { return p && p.pi_id; }) : [] };   // ① domanda a ⚙️: da dove arrivano
+  var out = { _status: j._status, pie: j.pie || '', generado: j.generado || '', filas: [] };
   j.filas.forEach(function (f) {
     out.filas.push({ id: [f.cartella, f.empresa, f.cuenta_ult4 || f.tipo].join('|'), grupo: 'cartolas', orden: f.orden, empresa: f.empresa, en_juego: f.en_juego,
       tipo: f.tipo, cartella: escCart(f.cartella), cuenta4: f.cuenta_ult4 || null, titulo: f.titulo, dias: f.dias, ultimo: f.ultimo, desde: f.desde, hasta: f.hasta,
@@ -279,9 +279,13 @@ async function escSuelta(id, files) {
      transferencia  {gesto, uid_gesto:'<aprobada>:transferencia:hecha', aprobada, comprobante}   solo chi ha approvato, solo dopo un Fintoc `fallida`
      verifica       {gesto, aprobada}   la pagina lo lancia DA SOLA quando si apre, se lo stato è aprobada/pendiente_verificar (storyboard)
    🔒 Dal vetro non parte mai un importo: il monto lo prende il bordo dall'avviso del pago doble. Il PIN non resta da nessuna parte.
-   🔴 Domande aperte a ⚙️ (bacheca «PRESO: LA RIGA DELLA DEVOLUCIÓN»): ① da dove si legge `pagos_dobles` col Bearer (qui: `lista.pagos_dobles`) ·
-      ② dove va l'immagine della captura (finché non c'è, «Ya transferí» resta spento: ESC_CAPTURA_ON) · ③ i nomi di chi ha preparato/approvato. */
-var ESC_CAPTURA_ON = false;   // ② senza un posto per l'immagine, il nome del file punterebbe a niente
+     lista          {gesto:'lista'}   (⚙️ @2057bb1, risposta ①) stesso cancello degli altri gesti: {ok, dias:7, pagos_dobles:[{pi_id, mesa, monto, ts, conto_id, primero,
+                    devolucion:{estado, n, ultimo_uid, preparada, aprobada, refund_id, medio, preparada_por, preparada_ts, decisa_por, decisa_ts, decisione}}]}
+   ③ i nomi (`preparada_por`, `decisa_por`) sono il nome visibile o null: con null il testo va senza nome.
+   ② la captura: ⚙️ propone di NON archiviare l'immagine (dati bancari di terzi) e di scrivere in `comprobante` il NUMERO DI OPERAZIONE della banca.
+      La decisione è di 🧾: finché non c'è, «Ya transferí» resta spento (ESC_TRANSF_ON). */
+var ESC_TRANSF_ON = false;   // ② si accende col sì di 🧾 alla proposta del numero di operazione
+var ESC_DEV_LOCALI = ['BKS'];   // i locali con la devolución: oggi BKS (la leva DEVOLUCION_ON del bordo decide comunque)
 var ESC_DEV_TXT = {
   sin_permiso: 'Tu usuario no puede preparar ni aprobar devoluciones. Avísale a Alberto.',
   jl_sin_persona: 'Tu PIN todavía no está asociado a una persona. Avísale a Alberto.',
@@ -306,10 +310,10 @@ function escDevStato(pd) { return (pd && pd.devolucion && pd.devolucion.estado) 
 function escDevTesto(pd) {
   var y = pesos(pd.monto), st = escDevStato(pd), d = pd.devolucion || {};
   if (st === 'hecha') return { k: 'ok', t: '✓ Devuelto · ' + (d.medio === 'transferencia' ? 'por transferencia' : 'Fintoc'), s: 'Se devolvieron ' + y + ' a la misma cuenta. El JL ya lo ve como devuelto.' };
-  if (st === 'preparada') return { k: 'va', t: 'Preparada · por aprobar', s: 'Ahora la tiene que aprobar Alberto o Ale, con su PIN. Nunca quien la preparó.' };
+  if (st === 'preparada') return { k: 'va', t: 'Preparada · por aprobar', s: (d.preparada_por ? 'La preparó ' + d.preparada_por + (d.preparada_ts ? ' el ' + escDiaLocal(d.preparada_ts) + ' a las ' + hora(d.preparada_ts) : '') + '. ' : '') + 'Ahora la tiene que aprobar Alberto o Ale, con su PIN. Nunca quien la preparó.' };
   if (st === 'aprobada' || st === 'pendiente_verificar') return { k: 'va', t: 'Fintoc está procesando la devolución de ' + y, s: 'Vuelve a abrir esta página en unos minutos. No la apruebes de nuevo: no se devuelve dos veces.' };
-  if (st === 'fallida') return { k: 'no', t: '✗ Fintoc no pudo devolver ' + y, s: 'Quien aprobó transfiere ' + y + ' a la misma cuenta y sube aquí la captura «Realizada».' };
-  if (st === 'rechazada') return { k: 'ya', t: 'No se devuelve', s: 'La rechazaron. Si crees que sí corresponde, prepárala de nuevo o avísale a Alberto.' };
+  if (st === 'fallida') return { k: 'no', t: '✗ Fintoc no pudo devolver ' + y, s: 'Quien aprobó transfiere ' + y + ' a la misma cuenta y escribe aquí el número de operación que da el banco.' };
+  if (st === 'rechazada') return { k: 'ya', t: 'No se devuelve', s: 'La rechazó ' + (d.decisa_por || 'quien aprueba') + (d.decisa_ts ? ' el ' + escDiaLocal(d.decisa_ts) + ' a las ' + hora(d.decisa_ts) : '') + '. Si crees que sí corresponde, prepárala de nuevo o avísale a Alberto.' };
   return null;
 }
 /* i bottoni della riga, secondo lo stato e chi c'è davanti */
@@ -327,9 +331,9 @@ function escDevBottoni(pd) {
     return '<a data-dev="abrir" data-v="aprueba" data-k="' + k + '" class="btn" style="padding:7px 12px">Aprobar con PIN</a>';
   }
   if (st === 'fallida') {
-    if (!ESC_CAPTURA_ON) return '<button class="btn" disabled title="Falta dónde guardar la captura">Ya transferí: subir captura</button><div style="font-size:11.5px;color:var(--soft);margin-top:4px">Pronto: falta definir dónde se guarda la captura.</div>';
-    if (D.pin === 'transferencia') return (D.comp ? '<div style="font-size:12px;margin-bottom:4px">Captura: ' + esc(D.compNome) + '</div>' : '') + pinBox('transferencia', 'Registrar transferencia');
-    return '<button class="btn" data-dev="captura" data-k="' + k + '"' + vu + '>Ya transferí: subir captura</button>';
+    if (!ESC_TRANSF_ON) return '<button class="btn" disabled>Ya transferí</button><div style="font-size:11.5px;color:var(--soft);margin-top:4px">Pronto: falta decidir cómo se registra la transferencia.</div>';
+    if (D.pin === 'transferencia') return '<div style="margin-top:6px"><input id="devOp_' + k + '" type="text" maxlength="60" autocomplete="off" placeholder="N.º de operación del banco" style="width:220px;padding:7px;border:1px solid var(--line);border-radius:6px;font:14px system-ui"></div>' + pinBox('transferencia', 'Registrar transferencia');
+    return '<a data-dev="abrir" data-v="transferencia" data-k="' + k + '" class="btn" style="padding:7px 12px">Ya transferí</a>';
   }
   return '';
 }
@@ -359,13 +363,15 @@ function escDevEsito(r, pd) {
   return { k: 'no', t: '✗ No se pudo', s: ESC_DEV_TXT[r.error] || r.mensaje || 'Inténtalo de nuevo; si vuelve a pasar, avísale a Alberto. No salió plata.' };
 }
 async function escDevGesto(azione, pi) {
-  var pd = ((S.lista && S.lista.pagos_dobles) || []).filter(function (x) { return String(x.pi_id) === String(pi); })[0]; if (!pd) return;
+  var pd = (S.devLista || []).filter(function (x) { return String(x.pi_id) === String(pi); })[0]; if (!pd) return;
   var D = S.dev[pi] || (S.dev[pi] = {}), d = pd.devolucion || {}, body, conBearer = false;
   var pinEl = document.getElementById('devPin_' + pi), pin = pinEl ? String(pinEl.value || '').replace(/\D/g, '') : '';
   if (azione === 'prepara') { body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi }; conBearer = true; }
   else if (azione === 'prepara_pin') body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi, pin_jl: pin };
   else if (azione === 'aprueba' || azione === 'rechaza') body = { gesto: 'aprueba', uid_gesto: d.preparada + (azione === 'aprueba' ? ':aprobada' : ':rechazada'), preparada: d.preparada, pin_jl: pin };
-  else if (azione === 'transferencia') body = { gesto: 'transferencia', uid_gesto: d.aprobada + ':transferencia:hecha', aprobada: d.aprobada, comprobante: D.comp, pin_jl: pin };
+  else if (azione === 'transferencia') { var op = String((document.getElementById('devOp_' + pi) || {}).value || '').trim().replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9._\-\/]{4,60}$/.test(op)) { D.res = { k: 'no', t: '✗ Falta el número de operación', s: 'Escribe el número de operación que da el banco en la transferencia (solo letras y números).' }; pinta(); return; }
+    body = { gesto: 'transferencia', uid_gesto: d.aprobada + ':transferencia:hecha', aprobada: d.aprobada, comprobante: 'op-' + op, pin_jl: pin }; }
   else return;
   if (!conBearer && pin.length < 4) { D.res = { k: 'no', t: '✗ Falta el PIN', s: 'Escribe tu PIN de 4 números.' }; pinta(); return; }
   D.vuelo = true; D.res = { k: 'va', t: 'Enviando…', s: 'No cierres la página.' }; pinta();
@@ -375,10 +381,20 @@ async function escDevGesto(azione, pi) {
   if ((r && r.ok) || (r && r.error === 'uid_inesperado')) { var keep = D.res; await escCarica(); S.dev[pi] = { res: keep }; pinta(); return; }
   pinta();
 }
+/* ① la lista: `{gesto:'lista'}` per ogni locale, col Bearer. Senza permesso (né dvp né dva) il bordo dice sin_permiso: allora non c'è niente da mostrare. */
+async function escDevCaricaLista() {
+  var tutti = [], err = '';
+  for (var i = 0; i < ESC_DEV_LOCALI.length; i++) {
+    var loc = ESC_DEV_LOCALI[i], r = await escDevPost(loc, { gesto: 'lista' }, true);
+    if (r && r.ok && Array.isArray(r.pagos_dobles)) r.pagos_dobles.forEach(function (p) { if (p && p.pi_id) tutti.push(Object.assign({ local: loc }, p)); });
+    else if (r && r.error && r.error !== 'sin_permiso' && r.error !== 'ruta_apagada') err = ESC_DEV_TXT[r.error] || 'No pudimos leer las devoluciones.';
+  }
+  S.devLista = tutti; S.devErr = err;
+}
 /* `verifica` da sola all'apertura: una volta per `aprobada` e per caricamento. Serve un permesso (dvp o dva nel token): senza, non si chiama. */
 var ESC_DEV_VERIFICATE = {};
 async function escDevVerifica() {
-  var pds = (S.lista && S.lista.pagos_dobles) || [];
+  var pds = S.devLista || [];
   for (var i = 0; i < pds.length; i++) {
     var pd = pds[i], d = pd.devolucion || {}, st = escDevStato(pd);
     if ((st !== 'aprobada' && st !== 'pendiente_verificar') || !d.aprobada || ESC_DEV_VERIFICATE[d.aprobada] || !(S.dvp || S.dva)) continue;
@@ -388,12 +404,6 @@ async function escDevVerifica() {
     if (r && !r.ok && r.error === 'fintoc_returned') { S.dev[pd.pi_id] = { res: { k: 'no', t: '✗ Volvió la devolución', s: ESC_DEV_TXT.fintoc_returned } }; pinta(); }
     else if (r && !r.ok && r.error === 'sin_refund_id') { S.dev[pd.pi_id] = { res: escDevEsito(r, pd) }; pinta(); }   // anche all'apertura si dice: il denaro può essere uscito
   }
-}
-/* la captura: si sceglie il file, la pagina conia il nome (dev/<pi>/<aaaammgg-hhmm>-<sha8>.<ext>), mai un testo scritto a mano */
-async function escDevCaptura(pi, file) {
-  var D = S.dev[pi] || (S.dev[pi] = {}); var buf = await file.arrayBuffer(), sha = await escSha(buf), ext = ((/\.([a-z0-9]+)$/i.exec(file.name || '') || [])[1] || 'bin').toLowerCase();
-  var n = new Date(), st = n.getFullYear() + String(n.getMonth() + 1).padStart(2, '0') + String(n.getDate()).padStart(2, '0') + '-' + String(n.getHours()).padStart(2, '0') + String(n.getMinutes()).padStart(2, '0');
-  D.comp = 'dev/' + pi + '/' + st + '-' + sha.slice(0, 8) + '.' + ext; D.compNome = file.name; D.pin = 'transferencia'; pinta();
 }
 
 /* ── il disegno ── */
@@ -448,7 +458,7 @@ function pinta() {
   if (!S.lista) { app.innerHTML = h + '<p class="leyenda">' + (S.err ? esc(S.err) : 'Leyendo lo que falta…') + '</p>' + (S.err ? '<p class="pie"><a data-a="recarga">Intentar de nuevo</a></p>' : '') + '</div></div>'; return; }
   var L = S.lista, fil = escOrdina(L.filas || []), act = fil.filter(function (f) { return f.grupo === 'cartolas'; }), casa = fil.filter(function (f) { return f.grupo === 'casa'; });   // si contano le righe del presidio; «lo de la casa» c'è sempre
   var hoyA = S.hoy.archivos, hoyF = S.hoy.filas, nom = String(S.nombre || '').split(' ')[0];
-  var devH = (L.pagos_dobles || []).length ? '<div class="bloque"><h3>Devoluciones · antes que todo</h3>' + L.pagos_dobles.map(escDevRiga).join('') + '</div>' : '';
+  var DL = S.devLista || [], devH = DL.length ? '<div class="bloque"><h3>Devoluciones · antes que todo</h3>' + DL.map(escDevRiga).join('') + '</div>' : (S.devErr ? '<p class="leyenda" style="color:var(--rojo)">' + esc(S.devErr) + '</p>' : '');
   h += devH;
   if (!act.length) {
     h += '<div class="vacio"><div class="ic">✓</div><div style="font-weight:700;font-size:16px;margin-top:6px">Hoy no te falta nada</div>' +
@@ -462,14 +472,14 @@ function pinta() {
   if (casa.length) h += '<div class="bloque"><h3>Lo de la casa · esto siempre es tuyo</h3>' + casa.map(escFila).join('') + '</div>';
   h += '<div class="pie">' + (hoyA ? '<span class="hecho">✓ Hoy subiste ' + hoyA + (hoyA === 1 ? ' archivo' : ' archivos') + ' · ' + hoyF.toLocaleString('es-CL') + ' filas</span>' : '') +
     (L.pie ? '<span>' + esc(L.pie) + '</span>' : '') + '<span><a data-a="recarga">Actualizar</a></span></div>';
-  app.innerHTML = h + '</div></div><input id="archivo" type="file" accept=".csv,.txt,.xlsx,.xls" multiple hidden><input id="devCaptura" type="file" accept="image/*,.pdf" hidden>';
+  app.innerHTML = h + '</div></div><input id="archivo" type="file" accept=".csv,.txt,.xlsx,.xls" multiple hidden>';
 }
 async function escCarica() {
   S.err = ''; S.lista = null; pinta();
   var j = await escLista();
   if (j && (j._status === 401 || j._status === 403)) { escEsci('Tu sesión se cerró: vuelve a entrar con tu PIN.'); return; }
   if (!j || j._rete || !Array.isArray(j.filas)) { S.err = 'No pudimos leer lo que falta. Revisa la conexión e inténtalo de nuevo.'; pinta(); return; }
-  S.lista = j; pinta(); escDevVerifica();
+  S.lista = j; pinta(); await escDevCaricaLista(); pinta(); escDevVerifica();
 }
 function escEsci(msg) { S.token = ''; S.nombre = ''; S.lista = null; S.res = {}; S.pinErr = msg || ''; S.primo = false; try { sessionStorage.removeItem('esc_token'); sessionStorage.removeItem('esc_nombre'); } catch (e) {} pinta(); if (!S.usuarios) escUsuarios().then(pinta); }
 
@@ -509,15 +519,12 @@ document.addEventListener('click', function (ev) {
   if (dv) { var dk = dv.getAttribute('data-k'), da = dv.getAttribute('data-dev'), DD = S.dev[dk] || (S.dev[dk] = {});
     if (da === 'abrir') { DD.pin = dv.getAttribute('data-v'); DD.res = null; pinta(); var pe = document.getElementById('devPin_' + dk); if (pe) pe.focus(); }
     else if (da === 'cerrar') { DD.pin = null; DD.comp = null; pinta(); }
-    else if (da === 'captura') { ESC_DEV_SCELTA = dk; var ic = document.getElementById('devCaptura'); if (ic) { ic.value = ''; ic.click(); } }
     else if (!DD.vuelo) escDevGesto(da, dk);
     return; }
   var z = ev.target.closest && ev.target.closest('[data-elige]'); if (!z) return;
   var id = z.getAttribute('data-elige'); if (S.res[id] && S.res[id].k === 'va') return;
   ESC_SCELTA = id; var inp = document.getElementById('archivo'); if (inp) { inp.value = ''; inp.click(); }
 });
-var ESC_DEV_SCELTA = null;
-document.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'devCaptura' && ESC_DEV_SCELTA && ev.target.files.length) escDevCaptura(ESC_DEV_SCELTA, ev.target.files[0]); });
 document.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'archivo' && ESC_SCELTA && ev.target.files.length) escSuelta(ESC_SCELTA, Array.from(ev.target.files)); });
 /* il file si lascia cadere SULLA RIGA (regola 4): fuori da una riga non succede niente, e il browser non apre il file */
 function escRigaDi(ev) { return ev.target.closest ? ev.target.closest('[data-fila]') : null; }
@@ -547,7 +554,7 @@ var ESC_DEMO = {
     ],
     pagos_dobles: [
       { local: 'BKS', mesa: '32', monto: 23980, pi_id: 'pi_demo_uno', ts: Date.parse('2026-11-28T22:14:00'), primero: { medio: 'debito' }, devolucion: { estado: 'nada', n: 0, ultimo_uid: null, preparada: null, aprobada: null } },
-      { local: 'BKS', mesa: '61', monto: 14500, pi_id: 'pi_demo_dos', ts: Date.parse('2026-11-28T23:02:00'), primero: { medio: 'efectivo' }, devolucion: { estado: 'preparada', n: 1, ultimo_uid: 'devolucion:pi_demo_dos:1', preparada: 'devolucion:pi_demo_dos:1', aprobada: null } },
+      { local: 'BKS', mesa: '61', monto: 14500, pi_id: 'pi_demo_dos', ts: Date.parse('2026-11-28T23:02:00'), primero: { medio: 'efectivo' }, devolucion: { estado: 'preparada', n: 1, ultimo_uid: 'devolucion:pi_demo_dos:1', preparada: 'devolucion:pi_demo_dos:1', aprobada: null, preparada_por: 'Ale', preparada_ts: Date.parse('2026-11-28T23:30:00') } },
       { local: 'BKS', mesa: '79', monto: 9800, pi_id: 'pi_demo_tres', ts: Date.parse('2026-11-27T21:40:00'), primero: null, devolucion: { estado: 'fallida', n: 1, ultimo_uid: 'devolucion:pi_demo_tres:1:aprobada:fintoc_refund:fallida', preparada: 'devolucion:pi_demo_tres:1', aprobada: 'devolucion:pi_demo_tres:1:aprobada' } }
     ] },
   usuarios: [{ persona_id: 'demo-mayra', nombre: 'Mayra', cargo: 'carga', tiene_pin: true, local: '*' }]
@@ -562,6 +569,7 @@ function escDemoAuth(b) {
 }
 /* /devolucion finto: PIN 1234 = Alberto (firmante), 1111 = chi ha preparato la 61 (⇒ misma_persona). Fintoc «dice sì» al primo colpo. */
 function escDemoDev(b) {
+  if (b.gesto === 'lista') return { ok: true, dias: 7, pagos_dobles: JSON.parse(JSON.stringify(ESC_DEMO.lista.pagos_dobles)).map(function (x) { delete x.local; return x; }) };
   var p = ESC_DEMO.lista.pagos_dobles.filter(function (x) { return x.pi_id === String(b.pi_id || String(b.preparada || b.aprobada || '').split(':')[1]); })[0]; if (!p) return { ok: false, error: 'no_es_pago_doble' };
   var d = p.devolucion;
   if (b.gesto !== 'verifica' && b.pin_jl != null && b.pin_jl !== '1234' && b.pin_jl !== '1111') return { ok: false, error: 'pin_jl_invalido' };
@@ -573,7 +581,7 @@ function escDemoDev(b) {
   if (b.gesto === 'verifica') return { ok: true, estado: 'pendiente_verificar' };
   return { ok: false, error: 'gesto_desconocido' };
 }
-if (DEMO) ESC_CAPTURA_ON = true;   // in prova il flusso della captura si vede; sul vivo resta spento finché ⚙️ non dice dove va l'immagine (②)
+if (DEMO) ESC_TRANSF_ON = true;   // in prova il numero di operazione si vede; sul vivo resta spento finché 🧾 non dice sì (②)
 /* risponde come `pinsita.carga`: stesso sha ⇒ gia_caricato; una cartola senza la colonna «Fecha» ⇒ rifiutato */
 function escDemoCarga(cartella, b) {
   if (ESC_DEMO.visti[b.sha256]) return { esito: 'gia_caricato', nuove: 0, gia: b.filas.length, caricato_ts: ESC_DEMO.visti[b.sha256] };
