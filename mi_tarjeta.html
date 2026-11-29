@@ -16,7 +16,9 @@
          UNA VOLTA il segreto del dispositivo (derivato da lui: HMAC(CHIAVE, local|miembro_id|dispositivo_id|epoca)), che resta solo qui
          (localStorage). PROPOSTA_RICONOSCERE_IL_SOCIO_CUPO_26NOV2026.md §⑥ n.2 (chiusa con ⚙️).
        · IL QR CHE CAMBIA. Col segreto, ogni 30 s: L1.<id>.<t>.<firma>, t = blocco di 30 s, firma = HMAC-SHA256(segreto, "id|t") ai primi
-         10 byte in base64url. Tutto nel telefono (WebCrypto), quindi SENZA RETE. Lo legge il garzón (vinculaSocio). Una foto scade.
+         10 byte in base64url. Tutto nel telefono (WebCrypto), quindi SENZA RETE. Lo legge il garzón (vinculaSocio). Il limite, non una promessa
+         (🍳 V5-nota, 29-nov): una foto vale nel suo blocco di 30 s (±2 blocchi di finestra al bordo), poi scade; dentro la finestra il bordo
+         rifiuta lo stesso token su un secondo conto (`t_usado`), ma un token di un blocco dopo lega di nuovo.
        · IL SALDO. POST /miembro/saldo {local, token}: il token nel CORPO, mai nella URL; il bordo non lo brucia. Si chiede all'apertura e
          quando la pagina torna visibile, mai in poll. Senza rete: l'ultimo valore con la sua ora (N4). §⑧.
        · Senza segreto la pagina è la v0.1.1: il QR del link e basta.
@@ -79,7 +81,7 @@
       <div id="bloqueVivo" class="hide">
         <div class="qr" id="qrVivo"></div>
         <div class="vivo"><span>Código vivo</span><div class="barra"><i id="barra" style="width:100%"></i></div></div>
-        <div class="sotto">Muéstraselo al garzón para unir la cuenta</div>
+        <div class="sotto">Muéstraselo al garzón para unir la cuenta. Cambia cada 30 segundos: no le mandes foto a nadie.</div>
       </div>
       <div class="qr" id="qr"></div>
       <div class="sotto" id="sottoLink">Muéstrala en la puerta y al pedir</div>
@@ -117,7 +119,7 @@
     <a class="vb pieno" id="bUnete" href="#">Unirme a La Lista</a>
   </section>
 
-  <div class="foot"><span id="ver">mi_tarjeta v0.2.3 · 29nov · ramo cupo</span><br>Responsable de tus datos: Inversiones y Comercializadora Kele Ltda. · RUT 76.649.330-0</div>
+  <div class="foot"><span id="ver">mi_tarjeta v0.2.4 · 29nov · ramo cupo</span><br>Responsable de tus datos: Inversiones y Comercializadora Kele Ltda. · RUT 76.649.330-0</div>
 </div>
 <script>
 'use strict';
@@ -141,7 +143,20 @@ let ID = QS.get('member') || '';
 if (okId(ID)) ls(SK_ID, ID); else ID = ls(SK_ID);
 if (DEMO && !okId(ID)) { ID = 'mdemo1234abcd'; ls(SK_NOM, 'Ana'); }
 
-function dispositivoId() { let d = ls('pinsita_dispositivo'); if (!/^[A-Za-z0-9_-]{8,64}$/.test(d)) { const a = new Uint8Array(12); crypto.getRandomValues(a); d = 'd' + Array.from(a, b => b.toString(16).padStart(2, '0')).join(''); ls('pinsita_dispositivo', d); } return d; }
+/* il dispositivo è un UUID: il libro di 🚚 ha `dispositivo_id uuid` e il bordo `RE_UUID` (🍳 «VERDETTO su arq-vincula-socio», 🎛 29-nov:
+   cambia la pagina). Un valore salvato nella forma vecchia `d<hex>` (v0.2.2 e prima) non si trascina: si riconia. Su sistema.pinsita.cl
+   nessun'altra pagina legge questa chiave (git grep 29-nov); l'admin che la legge sta su menu.pinsita.cl, un'altra origine. */
+function dispositivoId() {   // autosufficiente: il banco di 🍳 la estrae da sola, per nome
+  let d = ls('pinsita_dispositivo');
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d || '')) return d;
+  if (crypto.randomUUID) d = crypto.randomUUID();
+  else {
+    const a = new Uint8Array(16); crypto.getRandomValues(a); a[6] = (a[6] & 0x0f) | 0x40; a[8] = (a[8] & 0x3f) | 0x80;
+    const h = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    d = h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  ls('pinsita_dispositivo', d); return d;
+}
 
 /* ═══ LA FIRMA (pura: il banco prova queste) ═══ */
 function b64uDecode(s) { s = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
@@ -251,6 +266,8 @@ function nuovoUid() { const a = new Uint8Array(12); crypto.getRandomValues(a); r
 const MSG_V = {
   pin_invalido: 'PIN incorrecto.', pin_bloqueado: 'Demasiados intentos: espera unos minutos.', no_socio: 'Este código no es de un miembro de La Lista.',
   ruta_apagada: 'Todavía no se puede vincular un teléfono.', pg_no_responde: 'No se pudo guardar: prueba otra vez.', red: 'Sin conexión: prueba otra vez.',
+  dispositivo_invalido: 'Este teléfono no se pudo identificar. Ya lo arreglamos: toca «Vincular» otra vez.',
+  dispositivo_forma: 'Este teléfono no se pudo identificar. Ya lo arreglamos: toca «Vincular» otra vez.',
 };
 async function vincula() {
   if (VINC.vuelo) return;
@@ -272,6 +289,8 @@ async function vincula() {
   const e = (r && r.error) || 'red';
   $('vErr').textContent = MSG_V[e] || 'No se pudo vincular. Prueba otra vez.';
   if (/^pin_/.test(e)) $('fPin').value = '';
+  /* l'id rifiutato non si ritenta: lo si butta, e il prossimo tocco ne conia uno valido (il messaggio lo promette, e qui diventa vero) */
+  if (e === 'dispositivo_invalido' || e === 'dispositivo_forma') ls('pinsita_dispositivo', '');
   /* la stessa chiave si ritenta SOLO quando l'esito è ignoto (rete, PG muto, 5xx): lì il bordo può aver già scritto. Ogni altro rifiuto
      è definitivo per QUELLA chiave (uid_riusato · uid_forma · dispositivo_forma · por_vuoto, 409 del bordo `126da32`): ritentarla
      ridarebbe lo stesso 409 all'infinito. Il prossimo tocco nasce con una chiave nuova. */
