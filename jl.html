@@ -930,7 +930,7 @@ function cuEleg(p) { var e = cuDati(p).elegibles; return Array.isArray(e) ? e.fi
 function cuSel(p) { return CU.sel[p.id] || (CU.sel[p.id] = {}); }
 function cuUnita(p) { var s = cuSel(p); return Object.keys(s).reduce(function (a, k) { return a + (s[k] || 0); }, 0); }
 function cuRegalo(p) { var s = cuSel(p), e = cuEleg(p) || []; return e.reduce(function (a, x) { return a + (Number(x.precio) || 0) * (s[String(x.id)] || 0); }, 0); }
-function cuConsumo(p) { var c = Number(p && p.consumo_total); return isFinite(c) && c > 0 ? c : null; }
+function cuConsumo(p) { var v = cuDati(p).consumo_total; if (v == null) v = p && p.consumo_total; var c = Number(v); return v != null && isFinite(c) && c > 0 ? c : null; }   // [v0.6.49.2] ⚙️ a8f512b: `cumple.consumo_total`, il totale alla nascita della petición
 /* le tre spunte: [v0.6.49.2] le controlla il bordo al `nace` (una petición che arriva le ha passate) e PG al `confirmar`; il vetro le dice.
    Senza socio dal bordo la prima è «?» e il regalo resta spento: senza sapere chi è non si regala niente. */
 function cuChecks(p) { var d = cuDati(p), nom = cuNombre(p);
@@ -963,7 +963,8 @@ function cuCard(p) {
   if (p.stato === 'confirmada') { var rg = p.regalo || {};
     return h + '<p style="color:var(--ok);font-weight:700">🎁 Regalo aplicado' + (rg.monto != null ? ' · −' + pesos(rg.monto) : '') + (rg.autoriza ? ' · lo dio ' + esc(rg.autoriza) : '') + '</p>' +
       (Array.isArray(rg.productos) && rg.productos.length ? '<p>' + esc(rg.productos.map(function (x) { return x && (x.nombre || x.id); }).filter(Boolean).join(' · ')) + '</p>' : '') +
-      '<p><small>El garzón cobra la mesa con el regalo. La propina va sobre el total lleno.</small></p></div>'; }
+      (rg.resta != null && rg.consumo_total != null ? '<div class="riga"><span><b>Paga la mesa</b><small>al dar el regalo · total ' + pesos(rg.consumo_total) + '</small></span><span class="st num"><b>' + pesos(rg.resta) + '</b></span></div>' : '') +   // [v0.6.49.2] ⚙️ a8f512b
+      '<p><small>El garzón cobra la mesa con el regalo. La propina va sobre el total lleno. Si pidieron más después, eso se paga.</small></p></div>'; }
   if (!letta) return h + '<p>Nadie lo pidió: la cuenta es de un socio en su semana. El regalo espera tu firma.</p><button class="azione" data-a="petApri" data-k="' + esc(p.id) + '">Ver el cumpleaños</button></div>';
   h += cuChecks(p).map(function (c) { return '<div class="riga" style="min-height:40px"><span><b style="color:' + (c.ok === true ? 'var(--ok)' : c.ok === false ? 'var(--urge)' : 'var(--ink3)') + '">' + (c.ok === true ? '✓' : c.ok === false ? '✗' : '?') + '</b> ' + esc(c.t) + (c.s ? '<small>' + esc(c.s) + '</small>' : '') + '</span></div>'; }).join('');
   h += '<div class="riga" data-a="cuCarnet" data-k="' + esc(p.id) + '" style="cursor:pointer;min-height:44px"><span><b style="color:' + (CU.carnet[p.id] ? 'var(--ok)' : 'var(--ink3)') + '">' + (CU.carnet[p.id] ? '☑' : '☐') + '</b> <b>Vi el carnet</b><small>la fecha se mira en la mesa: esto lo marcas tú</small></span></div>';
@@ -976,10 +977,11 @@ function cuCard(p) {
     : '<p class="vacio">El sistema no mandó los productos que se pueden regalar.</p>';
   var reg = cuRegalo(p);
   if (cons != null) {
-    var pct = Number(p.propina_pct); if (!(pct >= 0)) pct = 10;
+    var pct = p.propina_pct != null ? Number(p.propina_pct) : NaN;   // [v0.6.49.2] il bordo non manda la percentuale: senza, nessuna cifra di propina inventata
     h += '<div class="riga"><span>🎁 Regalo</span><span class="st num">−' + pesos(reg) + '</span></div>' +
       '<div class="riga"><span><b>Paga la mesa</b></span><span class="st num"><b>' + pesos(Math.max(0, cons - reg)) + '</b></span></div>' +
-      '<div class="riga"><span><small>+ propina sobre el total lleno (' + pesos(cons) + ')</small></span><span class="st num">' + pesos(Math.round(cons * pct / 100)) + '</span></div>';
+      '<div class="riga"><span><small>+ propina sobre el total lleno (' + pesos(cons) + ')</small></span><span class="st num">' + (pct >= 0 ? pesos(Math.round(cons * pct / 100)) : '') + '</span></div>' +
+      '<div class="riga"><span><small>el total de cuando se abrió la solicitud: si piden más, se paga</small></span></div>';
   }
   var fa = cuFalta(p);
   h += (PET.msg ? '<p style="color:' + (PET.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(PET.msg) + '</p>' : '') +
@@ -1006,7 +1008,7 @@ function petDemo(b) { if (b.verbo === 'leer') return { ok: true, borde: true, st
     if (x.tipo === 'cumple' && b.verbo === 'confirmar') {   // [v0.6.49.2] come il bordo: `regalo {monto, productos}` nella risposta, `regalo` nella vista
       var E = {}; ((x.cumple && x.cumple.elegibles) || []).forEach(function (e) { E[e.id] = e; }); var pr = [], mo = 0;
       (b.items || []).forEach(function (it) { var e = E[it.id]; for (var i = 0; e && i < (it.qty || 0); i++) { pr.push({ id: e.id, nombre: e.nombre, precio: e.precio, rol: e.rol }); mo += e.precio; } });
-      rg = { monto: mo, productos: pr }; x.regalo = { aut_uid: x.id, monto: mo, productos: pr, propina_sobre: 'pleno', autoriza: SES.user || 'demo' }; } });
+      rg = { monto: mo, productos: pr }; x.regalo = { aut_uid: x.id, monto: mo, productos: pr, propina_sobre: 'pleno', autoriza: SES.user || 'demo', consumo_total: x.cumple.consumo_total, resta: x.cumple.consumo_total != null ? x.cumple.consumo_total - mo : null }; } });
   return Object.assign({ ok: true, borde: true, peticion_id: b.peticion_id, stato: b.verbo === 'confirmar' ? 'confirmada' : 'rechazada' }, rg ? { esito: 'scritto', regalo: rg } : {}); }
 /* ═══ [v0.5.0 · S2 di 🎨] LA TESTATA DELLA V50 (demo `updateDock`, r.1137-1153) ═══
    A sinistra «‹ Volver» quando c'è un dettaglio. A destra, SOLO in Servicio: il badge 86 (🚫 0 grigio, rosso col numero; tocca → Local) e il
@@ -3048,8 +3050,8 @@ var JL_DEMO = {
   peticiones: [{ id: 'pet-demo-1', tipo: 'eliminar', stato: 'pendiente', mesa: '79', chi_pide: 'Gabriel', ts: _o - 2 * 60000, min: 2, pedido_uuid: 'p1',
       items: [{ id: 'BKS-PIS-001', qty: 1 }, { id: 'BKS-COC-020', qty: 1 }], motivo: 'no_le_gusto' },
     { id: 'pet-demo-2', tipo: 'descuento', stato: 'pendiente', mesa: '61', chi_pide: 'Diego', ts: _o - 1 * 60000, min: 1, codigo: 'falabella', clase: 'convenio', pct: 20, etiqueta: 'Banco Falabella' },
-    { id: 'pet-demo-3', tipo: 'cumple', stato: 'pendiente', mesa: '81', chi_pide: 'Gabriel', ts: _o - 1 * 60000, min: 1, conto_id: 'CONTO-DEMO-81', consumo_total: 58090, propina_pct: 10,   // [card ⑤] numeri d'esempio
-      cumple: { socio: { miembro_id: 'demo-socio', nombre_visible: 'Camila' }, semana_desde: '2026-11-23', semana_hasta: '2026-11-29', max: { menu: 1, coctel: 3 },   // [v0.6.49.2] la forma di petVista
+    { id: 'pet-demo-3', tipo: 'cumple', stato: 'pendiente', mesa: '81', chi_pide: 'Gabriel', ts: _o - 1 * 60000, min: 1, conto_id: 'CONTO-DEMO-81',   // [card ⑤] numeri d'esempio
+      cumple: { socio: { miembro_id: 'demo-socio', nombre_visible: 'Camila' }, semana_desde: '2026-11-23', semana_hasta: '2026-11-29', consumo_total: 58090, max: { menu: 1, coctel: 3 },   // [v0.6.49.2] la forma di petVista
         elegibles: [{ id: 'BKS-NOC-001', nombre: 'Menú de la Noche', precio: 20990, qty: 1, rol: 'menu' }, { id: 'BKS-COC-020', nombre: 'Pisco sour', precio: 5200, qty: 2, rol: 'coctel' }, { id: 'BKS-COC-031', nombre: 'Mojito', precio: 5900, qty: 1, rol: 'coctel' }, { id: 'BKS-COC-044', nombre: 'Aperol spritz', precio: 6400, qty: 1, rol: 'coctel' }] } }],
   anfitriona: { plazas: [{ plaza: 'Aurora A', mesas: [{ mesa: '79', pax: 2, desde_iso: new Date(_o - 58 * 60000).toISOString() }, { mesa: '81', pax: 4, desde_iso: new Date(_o - 40 * 60000).toISOString() }] }] },
   meseros: {
