@@ -198,7 +198,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.57</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.58</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -215,7 +215,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.57'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.58'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -963,6 +963,55 @@ function jlSalaUrl(g, m) {
   return 'sala_nueva.html?jl=1&l=' + encodeURIComponent(CFG.LOCAL) + '&vista=' + encodeURIComponent(g.n) + '&mesa=' + encodeURIComponent(m) + '&da=jl' + (DEMO ? '&demo=1' : '');   // [v0.6.11 · Alberto 24-nov] `da=jl`: «‹ Mi app» della sala torna qui, non all'app vecchia
 }
 function jlSessioneCompleta() { return DEMO || !!(SES.pin && SES.user && SES.codigo); }
+/* ═══ [29-nov · v0.6.58 · 🛎 SALA V35 · 🎛 «tutto approvato» ③ · tabella unica 🛎 + 🖐 «LA TABELLA UNICA, 🛎 + 🖐»] GLI OCCHI DELLA app_jl ═══
+   La app_jl chiude lun 30 all'alba solo se il JL non perde niente. Qui le tre cose che c'erano solo lì, con la stessa fonte e la stessa regola:
+   ① 💸 MESAS ABIERTAS DE AYER (app_jl r.1925-1960, AUT-0728): `/caja` verbo `mesas_ayer` col PIN, ogni 10′ (2′ dopo un errore). Leva del bordo
+      spenta (`need:'gas'`) o verbo sconosciuto ⇒ nessuna card. Lettura fallita ⇒ una riga ámbar che LO DICE, mai una lista vuota finta.
+   ② 🖨 IMPRESORA SIN RETIRAR (app_jl r.1550 `_sinPapel`): `/sdp-cola/<local>`: una stazione con coda > 0 che non ritira da più di 2′. 404 = muto.
+   ③ 💳 PAGOS RECHAZADOS (app_jl r.1541 `_rechazosHoy`): `/pedidos/<local>` → `stato.pago_rechazo`, solo se l'ultimo è di meno di 2 h.
+   Le due letture del bordo prendono il posto di quelle della app_jl (un tick su tre ≈ 60 s): un poll che si sposta, non uno nuovo. */
+var OCCHI = { rech: null, sdp: null, ts: 0, ayer: null, ayerErr: '', ayerTs: 0 };
+async function jlGetBordo(path) {
+  var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 6000);
+  try { var r = await fetch(CFG.BORDE + path + (path.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(CFG.T), { signal: ctrl.signal, cache: 'no-store' }); clearTimeout(to);
+    if (!r.ok) return null; return await r.json(); } catch (e) { clearTimeout(to); return null; }
+}
+async function jlOcchiGiro() {
+  if (DEMO) return;
+  var p = await jlGetBordo('/pedidos/' + encodeURIComponent(CFG.LOCAL)); if (p && p.stato) OCCHI.rech = p.stato.pago_rechazo || null;
+  var c = await jlGetBordo('/sdp-cola/' + encodeURIComponent(CFG.LOCAL)); if (c && c.ok) OCCHI.sdp = c;
+  OCCHI.ts = Date.now();
+  if (SES.pin && (!OCCHI.ayerTs || Date.now() - OCCHI.ayerTs >= (OCCHI.ayerErr ? 120000 : 600000))) {
+    OCCHI.ayerTs = Date.now();
+    try { var r = await cjPost({ verbo: 'mesas_ayer', pin_jl: SES.pin });
+      if (r && r.ok === true && r.borde === true && Array.isArray(r.mesas)) { OCCHI.ayer = r; OCCHI.ayerErr = ''; }
+      else if (r && (r.need === 'gas' || /^verbo_(sconosciuto|desconocido)$/.test(String(r.error || '')))) { OCCHI.ayer = null; OCCHI.ayerErr = ''; }
+      else OCCHI.ayerErr = (r && (r.error || r.motivo)) || 'no_ok';
+    } catch (e) { OCCHI.ayerErr = e && e.message === 'timeout' ? 'timeout' : 'sin_red'; }
+  }
+  if (VISTA.tab === 0 && !VISTA.aperta) jlPinta();
+}
+function jlRechazos(ora) { var r = OCCHI.rech; if (!r || !r.n || r.ultimo_hace_s == null || r.ultimo_hace_s > 7200) return null; var ms = [];
+  try { Object.keys(r.mesas || {}).forEach(function (k) { (r.mesas[k] || []).forEach(function (m) { if (ms.indexOf(String(m)) < 0) ms.push(String(m)); }); }); } catch (e) {}
+  return { n: +r.n || 0, mesas: ms }; }
+function jlSinRetirar(ora) { var s = OCCHI.sdp; if (!s || !s.sdplast) return null; var male = [];
+  try { Object.keys(s.sdplast).forEach(function (st) { var hace = s.sdplast[st] ? Math.round(((ora || Date.now()) - s.sdplast[st]) / 1000) : null, cola = (s.colas && s.colas[st] && s.colas[st].n) || 0;
+    if (cola > 0 && (hace == null || hace > 120)) male.push({ st: st, cola: cola, min: hace == null ? null : Math.round(hace / 60) }); }); } catch (e) {}
+  return male.length ? male : null; }
+function jlAyerHtml() {
+  if (OCCHI.ayerErr) return '<div class="vetro alerta"><p>⚠️ No pude leer las mesas abiertas de ayer (' + esc(OCCHI.ayerErr === 'pg_no_responde' ? 'la base no responde' : OCCHI.ayerErr === 'timeout' ? 'sin respuesta' : OCCHI.ayerErr === 'sin_red' ? 'sin red' : String(OCCHI.ayerErr).replace(/_/g, ' ')) + '). Reintento solo.</p></div>';
+  var r = OCCHI.ayer; if (!r || !(r.mesas || []).length) return '';
+  var h = '<div class="vetro alerta"><h4>💸 Mesas abiertas de ayer · ' + r.mesas.length + ' · ' + pesos(+r.monto || 0) + '</h4>';
+  r.mesas.slice(0, 10).forEach(function (m) { h += '<div class="riga"><span><b>Mesa ' + esc(m.mesa) + '</b><small>' + esc((m.meseros || []).join(', ') || 'sin garzón') + '</small></span><span class="st num">' + pesos(+m.consumo || 0) + '</span></div>'; });
+  if (r.mesas.length > 10) h += '<p>… y ' + (r.mesas.length - 10) + ' más</p>';
+  return h + '<p><b>Cóbralas hoy.</b> Mientras estén abiertas, las propinas de ayer no salen.</p></div>';
+}
+function jlOcchiHtml() {
+  var h = '', sp = jlSinRetirar(Date.now()), rz = jlRechazos();
+  if (sp) h += '<div class="vetro alerta"><h4>🖨 Impresora sin retirar</h4>' + sp.map(function (x) { return '<div class="riga"><span><b>' + esc(/coc/i.test(x.st) ? 'Cocina' : /bar/i.test(x.st) ? 'Barra' : x.st) + '</b><small>' + x.cola + ' en cola' + (x.min != null ? ' · no retira hace ' + x.min + ' min' : ' · nunca retiró') + '</small></span></div>'; }).join('') + '<p>Los platos no salen en papel: mira la impresora (papel, cable, encendida).</p></div>';
+  if (rz) h += '<div class="vetro alerta"><h4>💳 Pagos rechazados · ' + rz.n + '</h4><p>' + (rz.mesas.length ? 'Mesas ' + rz.mesas.map(esc).join(' · ') + '. ' : '') + 'En las últimas 2 horas el sistema rechazó un pago: mira esas mesas antes de que se vayan.</p></div>';
+  return h;
+}
 function servicio() {
   var M = VISTA.mod;
   if (!M) {
@@ -978,7 +1027,7 @@ function servicio() {
     return '<p class="vacio">' + (VISTA.err ? esc(VISTA.err) : 'Leyendo la sala…') + '</p>';
   }
   /* [v0.5.0] il riassunto sta nella testata (tiraSlot), le solicitudes nel campanello: qui solo i garzones, dal basso (il primo in fondo) */
-  var h = '', pm = petMesas(), lista = '';
+  var h = jlAyerHtml() + jlOcchiHtml(), pm = petMesas(), lista = '';   /* [v0.6.58] gli occhi della app_jl, in testa */
   if (PET.msg) h += '<div class="vetro' + (/^✓/.test(PET.msg) ? '' : ' alerta') + '"><p>' + esc(PET.msg) + '</p></div>';
   if (M.sinDueno.length) h += '<div class="vetro alerta"><h4>QR sin garzón</h4>' + M.sinDueno.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>AUT QR' + (q.min != null ? ' · ' + q.min + '′' : '') + '</small></span><span class="st">' + (q.tot ? pesos(q.tot) : '—') + '</span></div>'; }).join('') + '</div>';
   if (M.espSin && M.espSin.length) h += '<div class="vetro alerta"><h4>Sin garzón</h4>' + M.espSin.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>' + esc(JL_ESP_TXT[q.pr] ? JL_ESP_TXT[q.pr][0] : '') + '</small></span></div>'; }).join('') + '</div>';   // [v0.6.23.6]
@@ -2420,7 +2469,7 @@ function prAhora() { try { return new Date().toLocaleString('sv-SE', { timeZone:
 function prFascia() { var p = salFlag('menu_leva_reloj').split('|'); return (/^\d{2}:\d{2}$/.test(p[1] || '') && /^\d{2}:\d{2}$/.test(p[2] || '')) ? { de: p[1], hasta: p[2] } : { de: '08:00', hasta: '15:00' }; }
 function prNorm(e) { e = String(e || '').toLowerCase(); return e === 'apagado' || e === 'off' || !e ? 'off' : e; }
 async function prPost(body) {
-  if (!DEMO && body && body.accion === 'set' && (!SAL_LETTO || prbOn())) return { ok: false, r: { ok: false, error: 'usa_promos', mensaje: SAL_LETTO ? 'El Menú del día se cambia en Promociones' : 'Todavía no leo el sistema: espera unos segundos' } };   // [v0.6.37] mai un «ok» che non cambia niente
+  if (!DEMO && body && body.accion === 'set' && body.tipo !== 'noche' && (!SAL_LETTO || prbOn())) return { ok: false, r: { ok: false, error: 'usa_promos', mensaje: SAL_LETTO ? 'El Menú del día se cambia en Promociones' : 'Todavía no leo el sistema: espera unos segundos' } };   // [v0.6.37] mai un «ok» che non cambia niente
   if (DEMO) { if (body.accion === 'set') PR_DEMO.escalon = body.escalon === 'off' ? 'apagado' : body.escalon; return { ok: true, r: Object.assign({ ok: true }, PR_DEMO) }; }
   var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 6000), r, j;
   try {
@@ -2501,6 +2550,7 @@ function promos() {
   }
   h += r + '</div>';
   }   // [v0.6.29] fine della card vecchia (a Promos spenti)
+  h += prnHtml();   /* [v0.6.58] ④ il Menú de la Noche, con Promos accesi o spenti: non è uno strumento */
   /* [v0.6.25] gli altri strumenti: quelli VERI, accesi nell'admin, con l'orario vero (sola lettura) */
   if (_prs) h += _prs.map(function (x) {
     var st = x.st === 'on' ? '<span class="ist ok">activo · hasta ' + esc(x.hasta) + '</span>' : x.st === 'abre' ? '<span class="ist no">abre ' + esc(x.desde) + '</span>' : x.st === 'termino' ? '<span class="ist no">terminó ' + esc(x.hasta) + '</span>' : '<span class="ist no">hoy no</span>';
@@ -2513,6 +2563,44 @@ function promos() {
   return h + '<p style="font-size:11px;color:var(--ink3);margin-top:4px">El push mueve el final de 15 en 15, siempre dentro del horario. ' + (prbOn() ? 'Alargar llega hasta el tope que pone el admin («El JL puede alargar hasta»).' : 'El push y el encendido de los 2x1 desde aquí llegan con 📖 MENU.') + ' El horario y los precios se cambian desde el admin.</p></div>';
 }
 var PR_DEMO = { escalon: 'esca', esca: { precio: 11990 }, estandar: { precio: 16990 } };
+/* [29-nov · v0.6.58 · ④ della tabella unica] 🌙 MENÚ DE LA NOCHE: la stessa leva della app_jl (r.2112-2127, `levaNoche`): `/menuLeva` tipo 'noche', un
+   solo escalón ('esca' o 'off', il bordo rifiuta 'estandar'). Si legge quando si apre Promos (al più ogni 30 s), si scrive con la conferma «¿… para TODO el
+   local?». Lo stato è quello che TORNA dal bordo, mai quello chiesto. Bordo che non la conosce (404/gate) ⇒ «en tu app», come il Día. */
+var PRN = { r: null, ts: 0, err: '', vuelo: false, msg: '', conf: null, uid: {} };
+async function prnLeggi() {
+  if ((!SES.pin && !DEMO) || PRN.vuelo || Date.now() - PRN.ts < 30000) return;
+  PRN.ts = Date.now();
+  var b = DEMO ? { ok: true, r: { ok: true, escalon: 'off', esca: { precio: 20990 } } } : await prPost({ accion: 'get', tipo: 'noche' });
+  if (b.ok) { PRN.r = b.r; PRN.err = ''; } else PRN.err = b.spento ? 'spento' : b.rete ? 'sin conexión' : ((b.r && b.r.error) || 'no');
+  if (VISTA.tab === 3) jlPinta();
+}
+async function prnSet(escalon) {
+  if (PRN.vuelo) return;
+  var k = 'noche:' + escalon, uid = PRN.uid[k] || ('lev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+  PRN.vuelo = true; PRN.msg = ''; PRN.conf = null; jlPinta(true);
+  var b = DEMO ? { ok: true, r: { ok: true, escalon: escalon, esca: { precio: 20990 } } } : await prPost({ accion: 'set', tipo: 'noche', escalon: escalon, uid: uid });
+  PRN.vuelo = false;
+  if (b.rete) { PRN.uid[k] = uid; PRN.msg = '⏳ No sé si el menú de la noche cambió: mira el estado antes de tocar de nuevo.'; PRN.ts = 0; prnLeggi(); }
+  else if (b.spento) PRN.msg = '⛔ La leva del menú de la noche no respondió: avisa a Alberto.';
+  else if (!b.ok) { delete PRN.uid[k]; PRN.msg = '✋ ' + ((b.r && (b.r.mensaje || b.r.error)) || 'No se pudo'); }
+  else { delete PRN.uid[k]; PRN.r = b.r; PRN.ts = Date.now(); var real = prNorm(b.r.escalon);
+    PRN.msg = real === escalon ? (real === 'off' ? '✓ Menú de la Noche apagado' : '✓ Menú de la Noche activo · ' + pesos(prnPrecio())) : real === 'mixto' ? '⚠️ El menú de la noche quedó MIXTO: avísale a MENU.' : '⚠️ El sistema dice «' + real + '»: mira el estado.'; }
+  jlPinta(true);
+}
+function prnPrecio() { var r = PRN.r || {}; return (r.esca && r.esca.precio) || 20990; }
+function prnHtml() {
+  prnLeggi();
+  var e = PRN.r ? prNorm(PRN.r.escalon) : null, on = e && e !== 'off';
+  var est = !PRN.r ? '<span class="ist no">' + (PRN.err === 'spento' ? 'en tu app' : PRN.err ? 'sin conexión' : 'leyendo…') + '</span>'
+    : on ? '<span class="ist ok">activo · ' + pesos(prnPrecio()) + (e === 'mixto' ? ' (mixto)' : '') + '</span>' : '<span class="ist no">apagado</span>';
+  var h = '<div style="border-top:1px solid var(--filo);padding:8px 0 4px"><div style="display:flex;align-items:center;gap:8px;min-height:36px"><b style="font-size:13.5px">🌙 Menú de la Noche</b>' + est + '</div>';
+  if (PRN.msg) h += '<p style="color:' + (PRN.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin:2px 0">' + esc(PRN.msg) + '</p>';
+  if (PRN.r) h += '<div class="fila2"><button class="azione' + (on ? ' oro sel' : ' oro') + '" data-a="prnConf" data-k="esca"' + (PRN.vuelo || on ? ' disabled' : '') + '>Activar · ' + pesos(prnPrecio()) + '</button>' +
+    '<button class="azione rojo" data-a="prnConf" data-k="off"' + (PRN.vuelo || e === 'off' ? ' disabled' : '') + '>Desactivar</button></div>';
+  if (PRN.conf) h += '<div class="vetro alerta" style="margin:8px 0 0"><p style="color:var(--ink);font-weight:700">¿' + (PRN.conf === 'off' ? 'Apagar el Menú de la Noche' : 'Menú de la Noche a ' + pesos(prnPrecio())) + ' para TODO el local?</p><p>Se ve en el QR y en la sala al instante.</p>' +
+    '<div class="fila2"><button class="azione" data-a="prnNo">No</button><button class="azione oro" data-a="prnSi"' + (PRN.vuelo ? ' disabled' : '') + '>' + (PRN.vuelo ? '…' : 'Sí') + '</button></div></div>';
+  return h + '</div>';
+}
 /* ═══ [v0.6.2 · 🛎 SALA V35 · OBJETIVO COME LA V50 (MOCKUP v47-v49)] ═══
    FUNZIONA (dati che il bordo dà già, lo stesso verbo di app_jl `giroServicio`/`giroHistorico`): `POST /caja/<local>` {verbo:'servicio', pin_jl[, dia]}
    → venta · cuentas · propinas · por_mesero{nombre:{cobrado,n_cobros}} · por_franja{DÍA,HH,NOCHE,TRASNOCHE:{venta,ctas}} · dia_operativo.
@@ -2606,6 +2694,7 @@ function objetivo() {
   if (OB.hz === 'dia') h += '<div class="riga" style="padding:5px 0"><span>Ayer (día completo)</span><span class="st num">' + (OB.ayer ? pesos(OB.ayer.venta) : 'sin dato') + '</span></div>' +
     '<div class="riga" style="padding:5px 0"><span>Mismo día sem. pasada</span><span class="st num">' + (OB.sem ? pesos(OB.sem.venta) : 'sin dato') + '</span></div>' +
     '<div class="riga" style="padding:5px 0"><span>Cuentas · ticket · propina</span><span class="st num">' + ctas + ' · ' + (tick ? pesos(tick) : '—') + ' · ' + pesos(+r.propinas || 0) + '</span></div>' +
+    ((r.boletas && typeof r.boletas === 'object' && r.boletas.emitidas != null) ? '<div class="riga" style="padding:5px 0"><span>Boletas emitidas</span><span class="st num">' + (+r.boletas.emitidas || 0) + '</span></div>' : '') +   /* [v0.6.58] ⚠️ della tabella: come la «General» della app_jl */
     '<p style="font-size:11px;color:var(--ink3);margin-top:4px">Ayer y la semana pasada son del día entero: no se comparan con hoy a medias. «A esta hora» llega con 🧠 FARO.</p>';
   if (periodo) h += '<p style="font-size:11px;color:var(--ink3);margin-top:4px">La meta y lo vendido del período los da 🧠 FARO.</p>';
   h += '</div>';
@@ -2901,6 +2990,9 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'prbNo') { PRB.conf = null; jlPinta(true); }
   else if (a === 'prbSi') { if (PRB.conf) prbEnvia(PRB.conf); }
   else if (a === 'prNo') { PR.conf = null; jlPinta(true); }
+  else if (a === 'prnConf') { PRN.conf = el.getAttribute('data-k'); PRN.msg = ''; jlPinta(true); }   /* [v0.6.58] */
+  else if (a === 'prnNo') { PRN.conf = null; jlPinta(true); }
+  else if (a === 'prnSi') { if (PRN.conf) prnSet(PRN.conf); }
   else if (a === 'prSi') { if (PR.conf) prSet(PR.conf); }
   else if (a === 'cjReg') { CJ.reg = !CJ.reg; updateDock(); }
   else if (a === 'cpAbre') { CP.sel = el.getAttribute('data-k'); CP.para = ''; CP.mot = ''; CP.cod = ''; CP.msg = ''; jlPinta(true); }   // [v0.6.32]
@@ -3199,6 +3291,7 @@ function puQuitar(ent, nombre, f) { var p = tuQuitar('PUERTA:' + ent, nombre, f)
 setInterval(function () { if (!document.hidden) jlLeggi(); }, JL_POLL_MS);
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { jlLeggi(); if (Date.now() - SAL_TS > 300000) jlEntraLeva(); } });   // [v0.6.38] /salud riletto: la versione minima
 setInterval(jlEdad, 1000);
+setTimeout(jlOcchiGiro, 2500); setInterval(function () { if (!document.hidden) jlOcchiGiro(); }, 60000);   /* [v0.6.58] gli occhi della app_jl, ogni 60 s */
 jlPopGiro(); setInterval(function () { if (!document.hidden) jlPopGiro(); }, JL_POLL_MS);   // [v0.6.23.1 · AUT-1218] il pop-up del pago del cliente
 /* [v0.6.27 · P3] la porta: un giro ogni JL_POLL_MS a pagina visibile (il bordo tiene la lettura 30 s in memoria: N telefoni, una lettura); la fascia si aggiorna ogni 30 s */
 setTimeout(puGiro, 1500); setInterval(function () { if (!document.hidden) puGiro(); }, JL_POLL_MS); setInterval(puBandaPinta, 30000);
