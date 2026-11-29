@@ -77,7 +77,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-ap
 <div id="app"></div>
 <script>
 'use strict';
-var ESC_VER = 'escritorio v0.5.1';
+var ESC_VER = 'escritorio v0.5.2';
 var CFG = { BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev' };
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.get('demo') === '1';
@@ -286,11 +286,14 @@ async function escSuelta(id, files) {
       La decisione è di 🧾: finché non c'è, «Ya transferí» resta spento (ESC_TRANSF_ON). */
 var ESC_TRANSF_ON = false;   // ② 🧾 ha detto sì (07:55); si ACCENDE col 🎛, non qui (🧾: «accensione col 🎛, non con me»)
 /* i banchi da cui parte il bonifico di restituzione: ELENCO CHIUSO, minuscolo come vuole il bordo (`^[a-z]+-op-[0-9]{6,15}$`, ⚙️ @1f84d92).
-   🔎 L'elenco vero lo dà 💵 CTRL CTA CTE (dipende dall'empresa che ha ricevuto il pago Fintoc): oggi c'è solo Santander, quello dello storyboard. */
-var ESC_BANCOS = [{ v: 'santander', n: 'Santander' }];
-function escComprobante(banco, numero) {   // il numero: solo cifre, 6-15, dopo aver tolto spazi e punti (un RUT 12.345.678-9 non passa: ha il trattino)
+   L'elenco si legge da `pinsita.cc_cuenta_empresa` dell'empresa del pago (🧾 «LA GUARDIA DIVENTA 4-15», 07:58): la riga lo porta in `bancos`.
+   🩹 TAMPONE finché il bordo non lo manda: i due conti di KELE di oggi (santander, mercadopago). Lo uccide il campo `bancos` di ⚙️ nella lista. */
+var ESC_BANCOS = [{ v: 'santander', n: 'Santander' }, { v: 'mercadopago', n: 'Mercado Pago' }];
+var ESC_BANCO_NOME = { santander: 'Santander', mercadopago: 'Mercado Pago', bci: 'BCI', chile: 'Banco de Chile', estado: 'BancoEstado', itau: 'Itaú', scotiabank: 'Scotiabank', bice: 'BICE', security: 'Security' };
+function escBancosDi(pd) { var b = pd && Array.isArray(pd.bancos) ? pd.bancos.map(function (x) { var v = String((x && x.v) || x || '').toLowerCase().replace(/[^a-z]/g, ''); return v ? { v: v, n: (x && x.n) || ESC_BANCO_NOME[v] || v } : null; }).filter(Boolean) : []; return b.length ? b : ESC_BANCOS; }
+function escComprobante(banco, numero, elenco) {   // il numero: solo cifre, 4-15 (🧾: Santander ha 4, 7, 8 o 9 cifre), dopo aver tolto spazi e punti (un RUT 12.345.678-9 non passa: ha il trattino)
   var b = String(banco || '').toLowerCase(), n = String(numero || '').replace(/[\s.]/g, '');
-  if (!ESC_BANCOS.some(function (x) { return x.v === b; }) || !/^[0-9]{6,15}$/.test(n)) return null;
+  if (!(elenco || ESC_BANCOS).some(function (x) { return x.v === b; }) || !/^[0-9]{4,15}$/.test(n)) return null;
   return b + '-op-' + n;
 }
 var ESC_DEV_LOCALI = ['BKS'];   // i locali con la devolución: oggi BKS (la leva DEVOLUCION_ON del bordo decide comunque)
@@ -340,7 +343,7 @@ function escDevBottoni(pd) {
   }
   if (st === 'fallida') {
     if (!ESC_TRANSF_ON) return '<button class="btn" disabled>Ya transferí</button><div style="font-size:11.5px;color:var(--soft);margin-top:4px">Pronto: falta decidir cómo se registra la transferencia.</div>';
-    if (D.pin === 'transferencia') return '<div style="margin-top:6px">Banco: <select id="devBanco_' + k + '" style="padding:6px;border:1px solid var(--line);border-radius:6px;font:14px system-ui">' + ESC_BANCOS.map(function (b) { return '<option value="' + b.v + '">' + esc(b.n) + '</option>'; }).join('') + '</select>' +
+    if (D.pin === 'transferencia') return '<div style="margin-top:6px">Banco: <select id="devBanco_' + k + '" style="padding:6px;border:1px solid var(--line);border-radius:6px;font:14px system-ui">' + escBancosDi(pd).map(function (b) { return '<option value="' + esc(b.v) + '">' + esc(b.n) + '</option>'; }).join('') + '</select>' +
       ' N° de operación: <input id="devOp_' + k + '" type="text" inputmode="numeric" maxlength="25" autocomplete="off" style="width:160px;padding:7px;border:1px solid var(--line);border-radius:6px;font:14px system-ui"></div>' + pinBox('transferencia', 'Ya transferí');
     return '<a data-dev="abrir" data-v="transferencia" data-k="' + k + '" class="btn" style="padding:7px 12px">Ya transferí</a>';
   }
@@ -381,8 +384,8 @@ async function escDevGesto(azione, pi) {
   if (azione === 'prepara') { body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi }; conBearer = true; }
   else if (azione === 'prepara_pin') body = { gesto: 'prepara', uid_gesto: 'devolucion:' + pi + ':' + ((Number(d.n) || 0) + 1), pi_id: pi, pin_jl: pin };
   else if (azione === 'aprueba' || azione === 'rechaza') body = { gesto: 'aprueba', uid_gesto: d.preparada + (azione === 'aprueba' ? ':aprobada' : ':rechazada'), preparada: d.preparada, pin_jl: pin };
-  else if (azione === 'transferencia') { var comp = escComprobante((document.getElementById('devBanco_' + pi) || {}).value, (document.getElementById('devOp_' + pi) || {}).value);
-    if (!comp) { D.res = { k: 'no', t: '✗ Revisa el número de operación', s: 'Son solo números (de 6 a 15), tal como salen en la pantalla «Realizada» del banco. Elige también el banco.' }; pinta(); return; }
+  else if (azione === 'transferencia') { var comp = escComprobante((document.getElementById('devBanco_' + pi) || {}).value, (document.getElementById('devOp_' + pi) || {}).value, escBancosDi(pd));
+    if (!comp) { D.res = { k: 'no', t: '✗ Revisa el número de operación', s: 'Son solo números (de 4 a 15), tal como salen en la pantalla «Realizada» del banco. Elige también el banco.' }; pinta(); return; }
     body = { gesto: 'transferencia', uid_gesto: d.aprobada + ':transferencia:hecha', aprobada: d.aprobada, comprobante: comp, pin_jl: pin }; }
   else return;
   if (!conBearer && pin.length < 4) { D.res = { k: 'no', t: '✗ Falta el PIN', s: 'Escribe tu PIN de 4 números.' }; pinta(); return; }
@@ -589,7 +592,7 @@ function escDemoDev(b) {
     d.estado = 'preparada'; d.n++; d.preparada = att; d.ultimo_uid = att; d._por = b.pin_jl || 'mayra'; return { ok: true, uid_gesto: att, estado: 'preparada' }; }
   if (b.gesto === 'aprueba') { if (b.pin_jl === '1111' || b.pin_jl === d._por) return { ok: false, error: 'misma_persona' }; if (/:rechazada$/.test(b.uid_gesto)) { d.estado = 'rechazada'; return { ok: true, estado: 'rechazada' }; }
     d.aprobada = b.uid_gesto; d.estado = 'hecha'; d.medio = 'fintoc_refund'; return { ok: true, estado: 'hecha', refund_id: 're_demo' }; }
-  if (b.gesto === 'transferencia') { if (d.estado !== 'fallida') return { ok: false, error: 'sin_fallida' }; if (!/^[a-z]+-op-[0-9]{6,15}$/.test(String(b.comprobante || ''))) return { ok: false, error: 'comprobante_invalido' }; d.estado = 'hecha'; d.medio = 'transferencia'; return { ok: true, estado: 'hecha' }; }
+  if (b.gesto === 'transferencia') { if (d.estado !== 'fallida') return { ok: false, error: 'sin_fallida' }; if (!/^[a-z]+-op-[0-9]{4,15}$/.test(String(b.comprobante || ''))) return { ok: false, error: 'comprobante_invalido' }; d.estado = 'hecha'; d.medio = 'transferencia'; return { ok: true, estado: 'hecha' }; }
   if (b.gesto === 'verifica') return { ok: true, estado: 'pendiente_verificar' };
   return { ok: false, error: 'gesto_desconocido' };
 }
