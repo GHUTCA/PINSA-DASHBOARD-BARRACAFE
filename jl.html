@@ -198,7 +198,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.54</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.55</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -215,7 +215,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.54'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.55'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -290,8 +290,10 @@ function jlModelo(dd, ora) {
      Le righe di una mesa sono quelle di TUTTI i pedidos vivi della mesa, chiunque li abbia firmati. Si usano solo dove il garzón non ne ha: chi le aveva
      resta byte per byte com'era. */
   var righeMesa = {}, righeUid = {};   // [v0.6.51 · 🟡 di 🍳] un pedido una volta sola, anche se sta in due fette
-  Object.keys(mese).forEach(function (sl) { var w = mese[sl]; if (!w || w.ok === false) return; (w.mios || []).concat(w.por_limpiar || []).forEach(function (it) {
-    if (!it || it.mesa == null) return; if (it.uuid) { var u = String(it.uuid); if (righeUid[u]) return; righeUid[u] = 1; } var k = String(it.mesa); jlItemsDe(it).forEach(function (i) { (righeMesa[k] || (righeMesa[k] = [])).push(i); }); }); });
+  /* [v0.6.55 · ⚪ ⓐ di 🍳] ogni riga ricorda il suo conto (`conto_id` del pedido, come nella sala nueva), la fetta e se è un por_limpiar */
+  Object.keys(mese).forEach(function (sl) { var w = mese[sl]; if (!w || w.ok === false) return; [['mios', 0], ['por_limpiar', 1]].forEach(function (kk) { (w[kk[0]] || []).forEach(function (it) {
+    if (!it || it.mesa == null) return; if (it.uuid) { var u = String(it.uuid); if (righeUid[u]) return; righeUid[u] = 1; } var k = String(it.mesa), cid = it.conto_id ? String(it.conto_id) : '';
+    jlItemsDe(it).forEach(function (i) { (righeMesa[k] || (righeMesa[k] = [])).push({ n: i.n, q: i.q, p: i.p, cid: cid, sl: sl, lim: kk[1] }); }); }); }); });
   var anf = {};
   ((dd && dd.anfitriona && dd.anfitriona.plazas) || []).forEach(function (p) {
     (p.mesas || []).forEach(function (m) { if (m && m.mesa != null) anf[String(m.mesa)] = m; });
@@ -313,6 +315,7 @@ function jlModelo(dd, ora) {
     (v.mesas || []).forEach(function (r) {
       var x = mesa(r.mesa, r.plaza ? String(r.plaza) : ''); x._vivo = true;
       x.tot = Math.round(Number(r.total) || 0);
+      if (r.conto_id) x.cid = String(r.conto_id);   // [v0.6.55] il conto della mesa, per le righe d'altri
       if (r.items && r.items.length) { x.items = r.items.map(function (i) { return { n: String(i.n || ''), q: Number(i.q) || 1, p: Number(i.p) || 0 }; }); x._daConto = true; }
     });
     /* le righe dai pedidos vivi quando la vista non porta il conto (stessa regola della sala nueva v0.8.5) */
@@ -336,7 +339,10 @@ function jlModelo(dd, ora) {
       /* [v0.6.54 · ⚪ del 🎛 «righe sue E d'altri ⇒ solo le sue»] un JL che aggiunge alla mesa di un garzón: la card mostrava le righe del garzón e non
          quelle del JL (che entrano nella sua fetta solo dopo 20′ di eredità). Ora le righe della mesa sono SEMPRE quelle di tutti i suoi pedidos vivi, una
          volta per uuid (righeMesa contiene anche le sue). La riga del conto con items (`_daConto`) vince ancora, come ieri. */
-      if (!x._daConto && righeMesa[x.m]) x.items = righeMesa[x.m].map(function (i) { return { n: i.n, q: i.q, p: i.p }; });   // [v0.6.50 → v0.6.54]
+      /* [v0.6.55 · ⚪ ⓐ di 🍳] per CONTO, non per mesa: con il conto della mesa noto entrano le righe di quel conto (e quelle che non dicono il loro);
+         senza, delle fette d'altri entrano solo i `mios`, mai un `por_limpiar` (la seduta di prima, entregada e non ancora pulita). Le sue righe sempre. */
+      if (!x._daConto && righeMesa[x.m]) x.items = righeMesa[x.m].filter(function (i) { return i.sl === slug || (i.cid && x.cid ? i.cid === x.cid : (!i.cid || !x.cid) && !i.lim); })
+        .map(function (i) { return { n: i.n, q: i.q, p: i.p }; });   // [v0.6.50 → v0.6.55]
       if (!x._daConto && x.items.length) x.tot = Math.max(x.tot, x.items.reduce(function (a, i) { return a + i.q * i.p; }, 0));
     });
     var aut = {};
