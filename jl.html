@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.66</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.69</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.66'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.69'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -631,7 +631,7 @@ async function jl86Leggi() {
 async function jlLeggi() {
   tuGiro();   // [v0.5.2] il turno serve anche a Servicio (lo stato d'entrata del garzón): una lettura ogni 30 s al più
   jl86Leggi().then(function () { if (VISTA.tab === 1 || VISTA.tab === 0) jlPinta(); });
-  if (DEMO) { VISTA.mod = jlModelo(JL_DEMO, Date.now()); VISTA.ts = Date.now(); VISTA.err = ''; petDa(JL_DEMO); juDa(JL_DEMO); jlPinta(); return; }
+  if (DEMO) { VISTA.mod = jlModelo(JL_DEMO, Date.now()); VISTA.ts = Date.now(); VISTA.err = ''; petDa(JL_DEMO); juDa(JL_DEMO); qvSync(qvDemo(JL_DEMO.qr_espera)); jlPinta(); return; }
   if (!SES.pin && !SES.codigo) { VISTA.err = 'sin_pin'; jlPinta(); return; }   // [v0.2.0] senza la sessione di app_jl: il PIN qui
   if (!SES.codigo && SES.pin) await jlCodigoDalBordo();
   if (!SES.codigo) { if (!VISTA.err || VISTA.err === 'codigo_invalid') VISTA.err = 'sin_codigo'; jlPinta(); return; }
@@ -653,6 +653,7 @@ async function jlLeggi() {
     var dd = j && j.ok && j.datos && j.datos.datos;
     if (!dd || !dd.meseros) { VISTA.err = 'El bordo no trae la sala (HTTP ' + http + ')'; jlPinta(); return; }
     VISTA.mod = jlModelo(dd, Date.now()); VISTA.ts = Date.now(); VISTA.err = ''; petDa(dd); juDa(dd);   // [v0.6.22] le junte
+    qvSync(dd.qr_espera);   // [v0.6.69 · AUT-1212 ⓐ] il velo dei 3′
     VISTA.edadBordeS = (typeof dd.edad_foto_s === 'number') ? dd.edad_foto_s : null;
   } catch (e) {
     clearTimeout(to);
@@ -3375,6 +3376,118 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 setInterval(jlEdad, 1000);
 setTimeout(jlOcchiGiro, 2500); setInterval(function () { if (!document.hidden) jlOcchiGiro(); }, 60000);   /* [v0.6.58] gli occhi della app_jl, ogni 60 s */
 jlPopGiro(); setInterval(function () { if (!document.hidden) jlPopGiro(); }, JL_POLL_MS);   // [v0.6.23.1 · AUT-1218] il pop-up del pago del cliente
+/* ═══ [30-nov · v0.6.69 · 🛎 SALA V35 · AUT-1212 ⓐ · D-581 «a 3′ senza tocco l'avviso sale SOPRA l'app del JL» · Alberto 30-nov «dobbiamo sapere chi è il garzón che non risponde»] ═══
+   Il contratto è il codice di ⚙️ su `arq-qr-primo-auto-su-5430259` @e3ccd04 (`qpaEsperaVoce`): a leva QR_ACEPTA_SOLA_ON ogni voce di `datos.qr_espera` porta
+   `alerta_jl` (vero da 3′: lo decide il BORDO, il vetro non conta i minuti) · `acepta_sola_ts` (quando il bordo lo accetta da solo, o null: solo_jl, telefono
+   bloccato, la scelta sumar/cuenta nueva del garzón) · `garzon` (chi tiene la plaza adesso, o null). Leva spenta ⇒ i campi non ci sono ⇒ niente velo, come ieri.
+   Il velo è quello della porta (P3): ferma l'app, si chiude SOLO con una decisione, o quando il bordo non elenca più quel pedido (deciso da un altro,
+   accettato da solo). Il gesto è quello di oggi, `confirmarQr`/`rechazarQr` su /pedido-staff col `pin_jl` (MAI anche il codice: «il JL col suo PIN»,
+   sala_nueva `snQrClick`), un `uid_gesto` per tocco: senza risposta timbrata (`borde:true`) il ritocco rimanda lo STESSO uid. Un telefono nuovo su un conto
+   vivo (`conto` nella voce): solo «Sumar a la cuenta» (`cuenta_nueva:false`); la cuenta nueva vuole prima il MOVER, e si fa dalla sala. */
+var QV = { lista: [], aperto: null, uid: {}, volo: false, chiuso: {}, msg: '', msgUuid: '' };
+/* i pedidi che chiedono il velo, il più vecchio prima. Pura sulla lista: il banco la chiama. */
+function qvAlerta(l, chiuso) { return (Array.isArray(l) ? l : []).filter(function (q) { return q && q.uuid && q.alerta_jl === true && !(chiuso && chiuso[q.uuid]); })
+  .sort(function (a, b) { return (Number(a.ts) || 0) - (Number(b.ts) || 0); }); }
+function qvSync(l) {
+  QV.lista = qvAlerta(l, QV.chiuso);
+  var a = QV.aperto, q = QV.lista[0] || null;
+  if (!q) { if (a) qvChiudi(); return; }
+  var ancora = a && QV.lista.filter(function (x) { return x.uuid === a.uuid; })[0];
+  if (ancora) { QV.aperto = ancora; qvRiquadro(false); return; }   // lo stesso: aggiorno minuti e nome senza tremare
+  if (a && a.uuid !== q.uuid) { QV.msg = ''; QV.msgUuid = ''; }
+  QV.aperto = q; qvRiquadro(true);
+}
+function qvChiudi() { QV.aperto = null; var o = document.getElementById('qvAviso'); if (o) o.remove(); }
+function qvMin(ts) { return Math.max(0, Math.floor((Date.now() - (Number(ts) || Date.now())) / 60000)); }
+/* il contenuto. Pura sui dati (q, altri, ora): il banco la chiama. */
+function qvHtml(q, altri, ora, volo, msg) {
+  ora = ora || Date.now();
+  var min = Math.max(0, Math.floor((ora - (Number(q.ts) || ora)) / 60000)), tel = q.motivo === 'telefono_nuevo', sumar = tel && !!q.conto;
+  var prods = (Array.isArray(q.productos) ? q.productos : []).map(function (p) { var k = +(p && p.qty) || 1; return (k > 1 ? k + '× ' : '') + esc((p && p.nombre) || ''); }).filter(Boolean);
+  var quien = q.garzon ? 'La tiene <b>' + esc(q.garzon) + '</b> y no respondió' : '<b>Nadie</b> tiene la mesa en el turno';
+  var sola = (q.acepta_sola_ts == null) ? 'No entra solo: <b>lo decides tú</b>'
+    : (Number(q.acepta_sola_ts) <= ora ? 'Entra solo en un momento' : 'Si nadie responde, entra solo a las <b>' + esc(ppHora(Number(q.acepta_sola_ts))) + '</b> (en ' + Math.max(1, Math.ceil((Number(q.acepta_sola_ts) - ora) / 60000)) + ' min)');
+  var tit = tel ? 'Teléfono nuevo en la mesa' : (q.motivo === 'conto_cerrado' ? 'Pedido nuevo · la cuenta anterior se cerró' : 'Mesa libre · el QR pide permiso');
+  var dis = volo ? ' disabled' : '';
+  return '<div class="qvBox" id="qvBox">' +
+    '<div style="font-size:30px;line-height:1">📲</div><div style="font-size:19px;font-weight:800;margin:6px 0 0">' + tit + '</div>' +
+    '<div class="qv-n">Mesa ' + esc(String(q.mesa)) + '</div>' +
+    '<div style="font-size:15px;margin-bottom:4px">espera hace <b>' + min + ' min</b> · ' + pesos(q.total) + '</div>' +
+    '<div class="qv-l" id="qvQuien">' + quien + '</div>' +
+    '<div class="qv-l" id="qvSola">' + sola + '</div>' +
+    (prods.length ? '<div class="qv-l" style="opacity:.85">' + prods.join(' · ') + '</div>' : '') +
+    (msg ? '<div class="qv-msg" id="qvMsg">' + esc(msg) + '</div>' : '') +
+    '<button type="button" class="qv-si" id="qvSi" onclick="qvDecide(\'si\')"' + dis + '>' + (volo ? 'Enviando…' : (sumar ? 'SUMAR A LA CUENTA' : 'ACEPTAR')) + '</button>' +
+    '<button type="button" class="qv-no" id="qvNo" onclick="qvDecide(\'no\')"' + dis + '>Rechazar</button>' +
+    (sumar ? '<div style="font-size:12px;opacity:.8;margin-top:8px">¿Es otra gente? Muévela con MOVER y acepta desde la sala.</div>' : '') +
+    (altri > 0 ? '<div style="font-size:13px;opacity:.85;margin-top:10px">y ' + altri + ' pedido' + (altri > 1 ? 's' : '') + ' más esperando</div>' : '') +
+    '</div>';
+}
+function qvStile() {
+  if (document.getElementById('qvStile')) return;
+  var st = document.createElement('style'); st.id = 'qvStile';
+  st.textContent = '@keyframes qvTiembla{0%,100%{transform:translateX(0)}20%{transform:translateX(-9px)}40%{transform:translateX(9px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}' +
+    '.qvBox{border-radius:20px;padding:20px 18px;max-width:420px;width:100%;text-align:center;color:#f4ece4;background:#271d0c;border:2px solid #f0b54a}' +
+    '.qvBox.trema{animation:qvTiembla .45s ease-in-out 3}.qvBox .qv-n{font-size:40px;font-weight:800;letter-spacing:-.02em;margin:4px 0;color:#f0b54a}' +
+    '.qvBox .qv-l{font-size:14px;padding:6px 2px;border-top:1px solid rgba(255,255,255,.12)}.qvBox .qv-msg{font-size:14px;font-weight:700;color:#ffd8a8;margin-top:10px}' +
+    '.qvBox button{width:100%;padding:15px 12px;font-size:17px;font-weight:800;border:0;border-radius:12px;margin-top:12px}.qvBox button[disabled]{opacity:.55}' +
+    '.qvBox .qv-si{background:#f0b54a;color:#1a0f0d}.qvBox .qv-no{background:transparent;color:#f4ece4;border:1px solid rgba(255,255,255,.35);font-size:15px;padding:11px}';
+  document.head.appendChild(st);
+}
+function qvRiquadro(trema) {
+  var q = QV.aperto; if (!q) return;
+  qvStile();
+  var o = document.getElementById('qvAviso');
+  if (!o) { o = document.createElement('div'); o.id = 'qvAviso'; o.setAttribute('role', 'alertdialog');
+    o.setAttribute('style', 'position:fixed;inset:0;z-index:9998;background:rgba(10,9,8,.9);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto');
+    document.body.appendChild(o); }
+  o.innerHTML = qvHtml(q, QV.lista.length - 1, Date.now(), QV.volo, QV.msgUuid === q.uuid ? QV.msg : '');
+  if (trema) { var b = document.getElementById('qvBox'); if (b) b.classList.add('trema'); }
+}
+/* la frase di una risposta che NON chiude: la dice il bordo quando ce l'ha */
+function qvFrase(r) {
+  if (!r) return 'Sin respuesta del sistema: toca de nuevo (es el mismo pedido, no se duplica)';
+  if (r.need === 'elige_cuenta') return 'La mesa tiene una cuenta abierta: toca «Sumar a la cuenta», o muévela con MOVER y acepta desde la sala';
+  if (r.need === 'mover_primero') return 'En la mesa ya hay otra cuenta abierta: no entró nada. Revísala en la sala';
+  if (r.need === 'mismo_telefono') return r.mensaje || 'Ese pedido salió de este mismo teléfono: no lo decides tú';
+  return r.mensaje || juErr(r);
+}
+async function qvPost(action, body) {
+  if (DEMO) return { ok: true, borde: true, demo: true };
+  var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 6000);
+  try {
+    var r = await fetch(CFG.BORDE + '/pedido-staff/' + encodeURIComponent(CFG.LOCAL) + '?t=' + encodeURIComponent(CFG.T), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal, cache: 'no-store',
+      body: JSON.stringify(Object.assign({ action: action, local: CFG.LOCAL, cli_ver: JL_VER, app: 'jl', nombre: SES.user, mesero: SES.user, pin_jl: SES.pin }, body)) });
+    var j = await r.json(); clearTimeout(to); return j;
+  } catch (e) { clearTimeout(to); return null; }
+}
+async function qvDecide(cosa) {
+  var q = QV.aperto; if (!q || QV.volo) return;
+  var action = cosa === 'si' ? 'confirmarQr' : 'rechazarQr', u = q.uuid;
+  if (!QV.uid[u]) QV.uid[u] = juGid('qrv');
+  var body = { uuid: u, mesa: String(q.mesa), uid_gesto: QV.uid[u] };
+  if (action === 'confirmarQr' && q.motivo === 'telefono_nuevo' && q.conto) body.cuenta_nueva = false;   // [AUT-1057] dal velo si somma: la cuenta nueva vuole il MOVER
+  QV.volo = true; QV.msg = ''; QV.msgUuid = u; qvRiquadro(false);
+  var r = await qvPost(action, body);
+  QV.volo = false;
+  if (r && r.borde === true) delete QV.uid[u];   // una risposta timbrata chiude l'uid: il tocco dopo è un gesto nuovo
+  var chiudi = !!(r && r.borde === true && (r.ok || r.need === 'qr_ya_resuelto' || r.need === 'qr_no_encontrado' || r.error === 'apagado'));
+  if (chiudi) {
+    QV.chiuso[u] = 1; QV.msg = ''; QV.msgUuid = '';
+    juAviso(r.ok ? (action === 'confirmarQr' ? '✓ Mesa ' + q.mesa + ': el pedido entra' : '✕ Mesa ' + q.mesa + ': pedido rechazado') : 'Mesa ' + q.mesa + ': ese pedido ya estaba resuelto');
+    QV.lista = QV.lista.filter(function (x) { return x.uuid !== u; });
+    var prox = QV.lista[0] || null; if (prox) { QV.aperto = prox; qvRiquadro(true); } else qvChiudi();
+    if (r.ok && !DEMO) jlLeggi();
+    return;
+  }
+  QV.msg = qvFrase(r); QV.msgUuid = u; qvRiquadro(false);
+}
+/* la prova (?demo=1&qrvelo=1): la voce d'esempio porta i campi del bordo a leva accesa. Senza `qrvelo` la prova resta quella di ieri. */
+function qvDemo(l) {
+  if (QS.get('qrvelo') !== '1') return l;
+  return (Array.isArray(l) ? l : []).map(function (q) { return Object.assign({}, q, { alerta_jl: true, acepta_sola_ts: (Number(q.ts) || Date.now()) + 10 * 60000, garzon: 'Gabriel',
+    productos: (q.productos && q.productos.length) ? q.productos : [{ nombre: 'Pisco sour', qty: 2 }, { nombre: 'Papas fritas', qty: 1 }] }); });
+}
 /* [v0.6.27 · P3] la porta: un giro ogni JL_POLL_MS a pagina visibile (il bordo tiene la lettura 30 s in memoria: N telefoni, una lettura); la fascia si aggiorna ogni 30 s */
 setTimeout(puGiro, 1500); setInterval(function () { if (!document.hidden) puGiro(); }, JL_POLL_MS); setInterval(puBandaPinta, 30000);
 /* [v0.3.0] la caja: una lettura all'avvio (il pallino), poi ogni 20 s col tab Caja aperto, ogni 60 s altrimenti; e il cronometro dell'aviso al secondo */
