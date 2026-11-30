@@ -22,6 +22,13 @@
        · IL SALDO. POST /miembro/saldo {local, token}: il token nel CORPO, mai nella URL; il bordo non lo brucia. Si chiede all'apertura e
          quando la pagina torna visibile, mai in poll. Senza rete: l'ultimo valore con la sua ora (N4). §⑧.
        · Senza segreto la pagina è la v0.1.1: il QR del link e basta.
+     v0.2.5 (30-nov · #16 ② di Alberto, «il socio ordina diretto se è certo che parte dal tavolo» · bacheca «“CHI È SOCIO” AL MOMENTO DELL'ORDINE»
+       e «LA v6 COMBACIA COI TRE FATTI» di ⚙️, la ⓘ): IL RITORNO FIRMATO AL MENU. Il menu (menu.pinsita.cl) non può leggere il segreto, che vive
+       qui (sistema.pinsita.cl, un'altra origine). Il menu manda il socio qui con ?torna=menu&mesa=<M>; questa pagina, se il telefono è legato,
+       torna SUBITO al menu con un token fresco nel FRAMMENTO (#tj=L1.<id>.<t>.<firma>): il frammento non va a nessun server, e il token vale
+       ±60 s e un conto solo (t_usado). Il ritorno va SOLO a MENU_URL (mai un indirizzo dato dal link: niente redirect aperto, il token non
+       esce verso terzi). Senza telefono legato: la tarjeta di sempre, un avviso e «Volver a la carta» senza token (il garzón conferma, come tutti).
+       Chi verifica il token è il bordo (⚙️, ramo di AUT-1212, leva QR_SOCIO_DIRECTO_ON ""), col telefono legato in PG come vinculaSocio.
      · ?demo=1 → nessuna rete: un segreto di prova, un saldo di prova, il PIN di prova «0000». Nessuna lettura né scrittura su Google. -->
 <style>
   :root{ --ink:#f7f0e2; --ink2:#c9c0b0; --ink3:#8f8779; --oro:#e0a94a; --oro-hi:#f2c274; --verde:#7fd6a0; --rojo:#ff8a7a;
@@ -119,7 +126,7 @@
     <a class="vb pieno" id="bUnete" href="#">Unirme a La Lista</a>
   </section>
 
-  <div class="foot"><span id="ver">mi_tarjeta v0.2.4 · 29nov · ramo cupo</span><br>Responsable de tus datos: Inversiones y Comercializadora Kele Ltda. · RUT 76.649.330-0</div>
+  <div class="foot"><span id="ver">mi_tarjeta v0.2.5 · 30nov · ramo torna-menu</span><br>Responsable de tus datos: Inversiones y Comercializadora Kele Ltda. · RUT 76.649.330-0</div>
 </div>
 <script>
 'use strict';
@@ -128,6 +135,8 @@ const LOCAL = String(QS.get('loc') || QS.get('l') || 'BKS').trim().toUpperCase()
 const DEMO = QS.get('demo') === '1';
 const BORDE = { URL: 'https://pinsita-borde.alberto-agostini.workers.dev', T: '7QvreCN5fzM40GW2Me8vfvNwIwcA9RDnTceXMwgZ' };   // il token di lettura dei vetri
 const MENU_URL = 'https://menu.pinsita.cl/menu.html';
+const TORNA = QS.get('torna') === 'menu';                                         // v0.2.5: il menu manda qui il socio per la firma
+const MESA_T = /^[0-9A-Za-z-]{1,6}$/.test(QS.get('mesa') || '') ? QS.get('mesa') : '';   // la stessa forma di menu.html (MESA)
 const SUF = DEMO ? '_demo' : '';
 const SK_ID = 'pinsita_member_' + LOCAL + SUF, SK_NOM = 'pinsita_member_nombre_' + LOCAL + SUF;
 const SK_SEG = 'pinsita_socio_seg_' + LOCAL + SUF;       // {id, seg (base64url), epoca}: il segreto del dispositivo, solo qui
@@ -166,6 +175,14 @@ async function firmaToken(segB64u, id, t) {
   const key = await crypto.subtle.importKey('raw', b64uDecode(segB64u), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id + '|' + t)));
   return 'L1.' + id + '.' + t + '.' + b64uEncode(mac.slice(0, 10));
+}
+
+/* ═══ IL RITORNO AL MENU (puro: il banco prova questa) ═══
+   Sempre e solo MENU_URL; la mesa e l'id passano dalla loro forma o non passano; il token SOLO nel frammento. */
+function urlRitorno(local, mesa, id, tok) {
+  if (!/^[0-9A-Za-z-]{1,6}$/.test(mesa || '') || !okId(id)) return '';
+  const base = MENU_URL + '?l=' + encodeURIComponent(local) + '&mesa=' + encodeURIComponent(mesa) + '&member=' + encodeURIComponent(id);
+  return /^L1\.[A-Za-z0-9_-]{2,30}\.\d{1,12}\.[A-Za-z0-9_-]{14}$/.test(tok || '') ? base + '#tj=' + tok : base;
 }
 
 /* ═══ IL SEGRETO ═══ */
@@ -311,8 +328,21 @@ function como() {
 (async function avvio() {
   if (DEMO) $('demo').classList.remove('hide');
   if (!okId(ID)) { $('bUnete').href = 'unete.html?loc=' + LOCAL.toLowerCase(); $('vVacia').classList.remove('hide'); return; }
+  /* v0.2.5 · il ritorno firmato: telefono legato ⇒ si torna SUBITO al menu col token fresco (in demo si mostra l'indirizzo e non si va) */
+  if (TORNA && MESA_T) {
+    const s = segreto();
+    if (s) {
+      const dest = urlRitorno(LOCAL, MESA_T, ID, await firmaToken(s.seg, ID, bloqueDe(Date.now())));
+      if (dest && !DEMO) { location.replace(dest); return; }
+      if (dest) $('demo').textContent = 'Prueba · volvería a: ' + dest;
+    } else {
+      $('avisoVinc').textContent = 'Para pedir sin esperar al garzón, vincula este teléfono en el local. Por ahora tu pedido lo confirma el garzón.';
+      $('avisoVinc').classList.remove('hide');
+    }
+  }
   const link = MENU_URL + '?l=' + encodeURIComponent(LOCAL) + '&member=' + encodeURIComponent(ID);
-  $('bCarta').href = link;
+  $('bCarta').href = (TORNA && MESA_T) ? urlRitorno(LOCAL, MESA_T, ID, '') : link;
+  if (TORNA && MESA_T) $('bCarta').textContent = 'Volver a la carta';
   $('loc').textContent = LOCAL;
   $('nom').textContent = primaParola(ls(SK_NOM)) || 'Tu tarjeta';
   como();
