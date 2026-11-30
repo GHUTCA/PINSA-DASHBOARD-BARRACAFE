@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.66</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.67</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.66'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.67'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -2002,19 +2002,14 @@ var CP = { ts: 0, volo: false, r: null, err: '', sel: null, para: '', mot: '', c
    Il voucher è il n° dell'operazione, mai un numero di carta (il vetro lo rifiuta prima, il bordo anche). La chiave del gesto la conia il vetro, una per
    conto e per gesto. Prima del sì il vetro mostra le cifre: il denaro non parte da un tocco solo. */
 /* [v0.6.65 · ⚙️ `de4cc7d` ⓘⓘ] i medi del bordo, senza efectivo (il contante di ieri è già nel sobre contato: il bordo dice `efectivo_no`). Il pago cade nel
-   giorno in cui è avvenuto: il JL scrive l'ora del voucher «HH:MM», il vetro la mette nel giorno operativo del conto (prima delle 06:00 = il giorno dopo
-   di calendario, ora di Santiago) e il bordo la ricontrolla (`hora_fuera_del_dia` · `hora_futura`). Il voucher è obbligatorio. */
+   giorno in cui è avvenuto: il JL scrive l'ora del voucher «HH:MM» e il vetro la manda così (`hora_voucher`); il bordo la mette nel giorno operativo del
+   conto (prima delle 06:00 = il giorno dopo di calendario, ora di Santiago) e risponde `hora_futura` se non è ancora passata. Il voucher è obbligatorio. */
 var CP_MEDIOS = [['debito', 'Débito'], ['credito', 'Crédito'], ['mpago', 'Mercado Pago'], ['fintoc', 'Fintoc'], ['transferencia', 'Transferencia']];
-function cpTsDa(dia, hhmm) {   /* il giorno operativo «AAAA-MM-GG» + «HH:MM» ⇒ ms, ora di America/Santiago · null se non torna */
-  var d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dia || '')), h = /^\s*(\d{1,2})[:.](\d{2})\s*$/.exec(String(hhmm || '')); if (!d || !h) return null;
+function cpHora(v) {   /* [v0.6.67 · 🎛 «UNA COPPIA SOLA»] «16:47», «4:50», «16.47» ⇒ «HH:MM» · null se non è un'ora. Il giorno e il fuso li mette il BORDO
+   (`cobroTsDaHora` di ⚙️ `0e2a8ad`): un telefono con l'ora sbagliata non può scrivere un istante sbagliato. */
+  var h = /^\s*(\d{1,2})[:.](\d{2})\s*$/.exec(String(v || '')); if (!h) return null;
   var H = +h[1], M = +h[2]; if (H > 23 || M > 59) return null;
-  var guess = Date.UTC(+d[1], +d[2] - 1, +d[3] + (H < 6 ? 1 : 0), H, M);
-  for (var i = 0; i < 2; i++) {   // l'offset di Santiago in quell'istante (due giri: il cambio d'ora)
-    var p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/Santiago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-      .formatToParts(new Date(guess)).forEach(function (x) { p[x.type] = x.value; });
-    var locale = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
-    guess += Date.UTC(+d[1], +d[2] - 1, +d[3] + (H < 6 ? 1 : 0), H, M) - locale; }
-  return guess;
+  return (H < 10 ? '0' : '') + H + ':' + h[2];
 }
 function cpCobroOn() { return cpOn() && salLocale('cobro_pasado_on'); }
 function cpNum(v) { var t = String(v == null ? '' : v).replace(/[.\s$]/g, ''); return /^\d+$/.test(t) ? parseInt(t, 10) : null; }
@@ -2089,16 +2084,16 @@ function cpRevisa() {
   if (p === null || p < 0) { CP.msg = '⚠️ La propina tiene que ser un número (0 si no hubo).'; jlPinta(true); return; }
   if (cpEsTarjeta(CP.vou)) { CP.vou = ''; CP.msg = '⚠️ ' + CP_ERR.voucher_invalido; jlPinta(true); return; }
   if (!String(CP.vou || '').trim()) { CP.msg = '⚠️ Escribe el n° de la operación del voucher.'; jlPinta(true); return; }   // [v0.6.65]
-  var ts = cpTsDa(c.dia, CP.hora); if (ts === null) { CP.msg = '⚠️ Escribe la hora del voucher (ej.: 16:47).'; jlPinta(true); return; }
-  if (ts > Date.now()) { CP.msg = '⚠️ Esa hora todavía no pasa.'; jlPinta(true); return; }   // un numero di carta non resta nemmeno nel campo
+  var hv = cpHora(CP.hora); if (hv === null) { CP.msg = '⚠️ Escribe la hora del voucher (ej.: 16:47).'; jlPinta(true); return; }
+  CP.hora = hv;   // [v0.6.67] la conferma mostra l'ora come parte   // un numero di carta non resta nemmeno nel campo
   CP.msg = ''; CP.conf = true; jlPinta(true);
 }
 async function cpCobra(c, id) {   /* [v0.6.64] pago_conto_pasado · anular_conto_pasado (⚙️ `ded5fcf`) */
   var pago = CP.modo === 'pago', k = id + ':' + CP.modo, b;
   if (pago) { if (!CP.conf) return; var m = cpNum(CP.monto), p = String(CP.prop || '').trim() === '' ? 0 : cpNum(CP.prop);
-    var ts = cpTsDa(c.dia, CP.hora);
-    if (!CP.medio || !(m > 0) || m > (+c.resta || 0) || p === null || cpEsTarjeta(CP.vou) || !String(CP.vou || '').trim() || ts === null) { CP.conf = false; cpRevisa(); return; }
-    b = { verbo: 'pago_conto_pasado', pin_jl: SES.pin, conto_id: id, medio: CP.medio, monto: m, propina: p, voucher: String(CP.vou || '').trim(), ts_pago: ts }; }   // [v0.6.65] l'ora del voucher
+    var hv = cpHora(CP.hora);
+    if (!CP.medio || !(m > 0) || m > (+c.resta || 0) || p === null || cpEsTarjeta(CP.vou) || !String(CP.vou || '').trim() || hv === null) { CP.conf = false; cpRevisa(); return; }
+    b = { verbo: 'pago_conto_pasado', pin_jl: SES.pin, conto_id: id, medio: CP.medio, monto: m, propina: p, voucher: String(CP.vou || '').trim(), hora_voucher: hv }; }   // [v0.6.67] l'ora, il giorno lo mette il bordo
   else { if (String(CP.mot || '').trim().length < 8) { CP.msg = '⚠️ ' + CP_ERR.motivo_corto; jlPinta(true); return; }
     b = { verbo: 'anular_conto_pasado', pin_jl: SES.pin, conto_id: id, motivo: String(CP.mot).trim() }; }
   if (!CP.uid[k]) CP.uid[k] = 'cp' + (pago ? 'p' : 'a') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);   // la chiave dal lato che ripete
