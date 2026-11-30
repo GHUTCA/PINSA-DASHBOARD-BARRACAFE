@@ -3384,12 +3384,13 @@ jlPopGiro(); setInterval(function () { if (!document.hidden) jlPopGiro(); }, JL_
    accettato da solo). Il gesto è quello di oggi, `confirmarQr`/`rechazarQr` su /pedido-staff col `pin_jl` (MAI anche il codice: «il JL col suo PIN»,
    sala_nueva `snQrClick`), un `uid_gesto` per tocco: senza risposta timbrata (`borde:true`) il ritocco rimanda lo STESSO uid. Un telefono nuovo su un conto
    vivo (`conto` nella voce): solo «Sumar a la cuenta» (`cuenta_nueva:false`); la cuenta nueva vuole prima il MOVER, e si fa dalla sala. */
-var QV = { lista: [], aperto: null, uid: {}, volo: false, chiuso: {}, msg: '', msgUuid: '' };
+var QV = { lista: [], aperto: null, uid: {}, volo: false, chiuso: {}, msg: '', msgUuid: '', oculto: {} };
+var QV_OCULTA_MS = 60000;   // [🍳 V8] il velo nascosto torna al primo giro dopo 1 min
 /* i pedidi che chiedono il velo, il più vecchio prima. Pura sulla lista: il banco la chiama. */
-function qvAlerta(l, chiuso) { return (Array.isArray(l) ? l : []).filter(function (q) { return q && q.uuid && q.alerta_jl === true && !(chiuso && chiuso[q.uuid]); })
+function qvAlerta(l, chiuso, oculto, ora) { ora = ora || Date.now(); return (Array.isArray(l) ? l : []).filter(function (q) { return q && q.uuid && q.alerta_jl === true && !(chiuso && chiuso[q.uuid]) && !(oculto && oculto[q.uuid] > ora); })
   .sort(function (a, b) { return (Number(a.ts) || 0) - (Number(b.ts) || 0); }); }
 function qvSync(l) {
-  QV.lista = qvAlerta(l, QV.chiuso);
+  QV.ultima = l; QV.lista = qvAlerta(l, QV.chiuso, QV.oculto, Date.now());
   var a = QV.aperto, q = QV.lista[0] || null;
   if (!q) { if (a) qvChiudi(); return; }
   var ancora = a && QV.lista.filter(function (x) { return x.uuid === a.uuid; })[0];
@@ -3420,6 +3421,7 @@ function qvHtml(q, altri, ora, volo, msg) {
     '<button type="button" class="qv-si" id="qvSi" onclick="qvDecide(\'si\')"' + dis + '>' + (volo ? 'Enviando…' : (sumar ? 'SUMAR A LA CUENTA' : 'ACEPTAR')) + '</button>' +
     '<button type="button" class="qv-no" id="qvNo" onclick="qvDecide(\'no\')"' + dis + '>Rechazar</button>' +
     (sumar ? '<div style="font-size:12px;opacity:.8;margin-top:8px">¿Es otra gente? Muévela con MOVER y acepta desde la sala.</div>' : '') +
+    (msg && !volo ? '<button type="button" class="qv-no" id="qvOculta" onclick="qvOcultar()">Ocultar 1 min · vuelve solo</button>' : '') +   // [🍳 V8] l'uscita, solo dopo un no
     (altri > 0 ? '<div style="font-size:13px;opacity:.85;margin-top:10px">y ' + altri + ' pedido' + (altri > 1 ? 's' : '') + ' más esperando</div>' : '') +
     '</div>';
 }
@@ -3443,6 +3445,12 @@ function qvRiquadro(trema) {
     document.body.appendChild(o); }
   o.innerHTML = qvHtml(q, QV.lista.length - 1, Date.now(), QV.volo, QV.msgUuid === q.uuid ? QV.msg : '');
   if (trema) { var b = document.getElementById('qvBox'); if (b) b.classList.add('trema'); }
+}
+/* [🍳 V8] l'uscita: il velo si nasconde per QV_OCULTA_MS e torna al primo giro dopo, se il pedido aspetta ancora. Il pedido non cambia, e l'uid resta. */
+function qvOcultar() {
+  var q = QV.aperto; if (!q || QV.volo) return;
+  QV.oculto[q.uuid] = Date.now() + QV_OCULTA_MS; QV.msg = ''; QV.msgUuid = '';
+  qvChiudi(); qvSync(QV.ultima);   // un altro pedido in attesa sale subito
 }
 /* la frase di una risposta che NON chiude: la dice il bordo quando ce l'ha */
 function qvFrase(r) {
