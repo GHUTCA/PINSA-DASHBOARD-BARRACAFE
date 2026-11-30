@@ -82,6 +82,7 @@
   .chip{font-size:10px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--vetro2);border:1px solid var(--filo);color:var(--ink2)}
   .tc{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--vetro2);border:1px solid var(--filo);color:var(--ink2)}
   .tc.ok{color:var(--ok);border-color:rgba(95,211,155,.3)}
+  .tc.no{color:var(--urge);border-color:rgba(240,121,110,.45)}   /* [v0.6.61] no llegó */
   .tc.bad{color:var(--urge);border-color:rgba(240,121,110,.4)}
   .tc.esp{background:transparent;border:1.5px solid var(--urge);color:#ff9d93;font-size:11px;padding:2px 8px}   /* [v0.6.24 · 🎨] contorno: si vede, non compete con la fascia */
   .tc.esp b{color:#ffb4ab}
@@ -198,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.60</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.61</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -215,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.60'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.61'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1121,10 +1122,25 @@ function tuPlazas() {
   return (r.plazas || []).map(function (p) {
     var chi = [];
     as.forEach(function (a) { if (!a || a.plaza !== p.plaza || !a.mesero) return;
-      String(a.mesero).split(',').forEach(function (n) { n = n.trim(); if (n) chi.push({ n: n, f: String(a.franja || ''), entro: !!a.hora_entrada_iso }); }); });
+      String(a.mesero).split(',').forEach(function (n) { n = n.trim(); if (n) chi.push({ n: n, f: String(a.franja || ''), entro: !!a.hora_entrada_iso, hi: a.hora_entrada_iso || null }); }); });   /* [v0.6.61] hi: l'ora d'entrata */
     return { p: String(p.plaza), mesas: String(p.mesas || '').split(/[,\s·]+/).filter(Boolean).join(' · '), chi: chi };
   });
 }
+/* ═══ [29-nov · v0.6.61 · 🛎 SALA V35 · agenda di Alberto «turno, chi non è arrivato» · 🎛 21:4x «tutto ciò che si può fare ADESSO»] ═══
+   Prima la jl diceva «entró» per chi ha marcato e NIENTE per gli altri: chi ha la plaza e non è venuto non si vedeva (e in Servicio solo se ha mesas).
+   Ora, per ogni assegnato: «entró HH:MM» (`hora_entrada_iso` di /turno/admin, il clock-in del garzón) · «no llegó» se la sua franja è iniziata da più di
+   JL_TARDE_MIN e non ha marcato · «entra HH:MM» se la franja non è ancora iniziata. L'ora di Santiago (prAhora); una franja che passa la mezzanotte si
+   misura con la differenza più corta. Nessun dato nuovo, nessuna lettura nuova: è il turno che la jl legge già. */
+function tuHHMM(iso) { try { return new Date(iso).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', hour12: false }); } catch (e) { return ''; } }
+function tuEntro(c, ora) {
+  if (c.hi) { var hh = tuHHMM(c.hi); return { k: 'entro', txt: 'entró' + (hh ? ' ' + hh : '') }; }
+  var m = /^(\d{2}):(\d{2})/.exec(String(c.f || '')), o = /^(\d{2}):(\d{2})$/.exec(String(ora || '')); if (!m || !o) return null;
+  var d = (+o[1] * 60 + +o[2]) - (+m[1] * 60 + +m[2]); if (d < -720) d += 1440; if (d > 720) d -= 1440;
+  if (d < 0) return { k: 'entra', txt: 'entra ' + m[1] + ':' + m[2] };
+  return d > JL_TARDE_MIN ? { k: 'no', txt: 'no llegó' } : { k: 'entra', txt: 'entra ' + m[1] + ':' + m[2] };
+}
+function tuEntroChip(c, ora) { var e = tuEntro(c, ora); if (!e) return ''; return '<span class="tc' + (e.k === 'entro' ? ' ok' : e.k === 'no' ? ' no' : '') + '">' + esc(e.txt) + '</span>'; }
+function tuNoLlegaron(ora) { var out = []; tuPlazas().forEach(function (x) { x.chi.forEach(function (c) { var e = tuEntro(c, ora); if (e && e.k === 'no' && out.indexOf(c.n) < 0) out.push(c.n); }); }); return out; }
 function tuSinG() { return tuPlazas().filter(function (x) { return !x.chi.length; }).length; }
 /* ═══ [v0.5.2 · LOCAL, SECONDA METÀ] I GESTI DEL TURNO — portati da app_jl v1.44.x (`_asignarPorBordo`, `_aperturaPorBordo`, `cjSaldosGate`), non riscritti ═══
    · La persona si manda per `persona_id`, dalla lista `GET /turno/estado/<LOC_PG>` (staff con `en_plaza`). Un nome che non si risolve: non si scrive.
@@ -1343,7 +1359,7 @@ function plazaEditor() {
   if (!x.chi.length && !E) h += '<p style="color:var(--urge);font-weight:700">Sin garzón. No puede quedar así.</p>';
   h += x.chi.map(function (c, i) {
     var sel = E && E.i === i;
-    var r = '<div style="border-top:1px solid var(--filo);padding:8px 0 4px"><div style="display:flex;align-items:center;gap:8px"><b style="font-size:14px">' + esc(c.n) + '</b>' + (c.entro ? '<span class="tc ok">entró</span>' : '') +
+    var r = '<div style="border-top:1px solid var(--filo);padding:8px 0 4px"><div style="display:flex;align-items:center;gap:8px"><b style="font-size:14px">' + esc(c.n) + '</b>' + tuEntroChip(c, prAhora()) +   /* [v0.6.61] entró HH:MM · no llegó · entra HH:MM */
       '<span class="num" style="margin-left:auto;color:var(--ink2)">' + esc(c.f.replace('-', ' – ')) + '</span></div>';
     if (sel && E.modo === 'hora') r += horasHTML(E) + '<div class="fila2"><button class="azione" data-a="lvNo">Cancelar</button><button class="azione oro" data-a="lvHoraOk"' + (LV.vuelo ? ' disabled' : '') + '>' + (LV.vuelo ? '…' : 'Guardar horario') + '</button></div>';
     else if (sel && E.modo === 'mover') r += '<p style="margin-top:4px">¿A qué plaza?</p><div class="fila2" style="flex-wrap:wrap">' +
@@ -1382,11 +1398,13 @@ function turnoCard() {
   h += '<div style="display:flex;align-items:baseline;gap:10px;margin:0 0 2px"><span style="font-size:12px;color:var(--ink2)">Código de hoy</span><b class="num" style="font-size:26px;letter-spacing:.14em">' + (cod ? esc(cod) : '<span style="font-size:13px;letter-spacing:0">sin dato</span>') + '</b></div>';
   if (sin) h += '<p style="color:var(--urge);font-weight:700;margin-bottom:4px">' + (sin === pls.length ? 'Ninguna plaza tiene garzón todavía.' : sin === 1 ? 'Falta 1 plaza sin garzón.' : 'Faltan ' + sin + ' plazas sin garzón.') + ' No puede quedar así.</p>' +
     '<button class="azione oro" style="margin:4px 0 6px" data-a="arm">' + (sin === pls.length ? 'Armar el turno' : 'Asignar las plazas que faltan') + '</button>';
+  var _ora = prAhora(), _no = tuNoLlegaron(_ora);   /* [v0.6.61] */
+  if (_no.length) h += '<p style="color:var(--urge);font-weight:700;margin:2px 0 4px">No llegó' + (_no.length > 1 ? 'aron' : '') + ': ' + _no.map(esc).join(', ') + '</p>';
   if (!LOC.turno) return h + '<p style="color:var(--ink2);margin:2px 0 0">' + (pls.length - sin) + ' de ' + pls.length + ' plazas' + (sin ? ' · faltan ' + sin : ' · todas con garzón') + ' · toca para ver las plazas</p></div>';   // [v0.6.12] ⑥ chiusa
   h += pls.map(function (x) {
     return '<div class="riga" data-a="lvPl" data-k="' + esc(x.p) + '" style="cursor:pointer;min-height:44px;align-items:flex-start"><span><b>' + esc(x.p) + '</b><small>mesas ' + esc(x.mesas || '—') + '</small></span>' +
       '<span style="margin-left:auto;text-align:right;font-size:12px">' + (x.chi.length
-        ? x.chi.map(function (y) { return '<span style="display:block;color:var(--ink2)"><b style="color:var(--ink)">' + esc(y.n) + '</b> ' + esc(y.f.replace('-', '–')) + '</span>'; }).join('')
+        ? x.chi.map(function (y) { return '<span style="display:block;color:var(--ink2)"><b style="color:var(--ink)">' + esc(y.n) + '</b> ' + esc(y.f.replace('-', '–')) + ' ' + tuEntroChip(y, _ora) + '</span>'; }).join('')   /* [v0.6.61] */
         : '<span style="color:var(--urge);font-weight:700">sin garzón · asignar</span>') + '</span><span style="color:var(--ink3);margin-left:6px">›</span></div>';
   }).join('');
   return h + '<p style="font-size:11px;color:var(--ink3);margin-top:4px">Toca una plaza para cambiarla.</p></div>';
