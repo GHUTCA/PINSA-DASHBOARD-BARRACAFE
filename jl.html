@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.68</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.70</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.68'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.70'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -3406,7 +3406,10 @@ function cardPuerta() {
   }).join('');
   var fuori = sh ? [] : (r.en_puerta || []).filter(function (e) { return !(pr || []).some(function (p) { return p.entrada === e.entrada && String(p.anfitriona || '').trim().toLowerCase() === String(e.anfitriona || '').trim().toLowerCase(); }); });
   if (fuori.length) h += fuori.map(function (e) { return '<div class="riga"><span><b>' + esc(e.anfitriona || '(sin nombre)') + '</b><small>en ' + esc(puEnt(e.entrada)) + (e.desde_ts ? ' desde las ' + esc(ppHora(e.desde_ts)) : '') + ' · sin turno en el horario</small></span></div>'; }).join('');
-  if (!sh) h += '<button class="azione oro" style="margin:8px 0 4px" data-a="puAdd">＋ Agregar anfitriona</button>';   // [v0.6.30] senza turni le anfitrionas entrano da sole
+  /* [v0.6.70 · D-577 fase 1 · #54 di Alberto 30-nov «i nomi sono sempre diversi, a parte Ashlee e Tamara»] il bottone c'è SEMPRE: senza orario è proprio
+     il gesto che lo fa nascere. Il «sin horario» di AUT-1273 era il tampone dichiarato «finché non c'è la lista vera»: la lista è il JL, a ogni turno.
+     Chi entra col proprio login resta visibile come prima (en_puerta, «sin turno en la puerta»). */
+  h += '<button class="azione oro" style="margin:8px 0 4px" data-a="puAdd">＋ ' + (sh ? 'Asignar la anfitriona del turno' : 'Agregar anfitriona') + '</button>';
   if ((r.por_hora || []).length) h += '<p style="margin:10px 0 2px"><b style="color:var(--ink)">Lo que anotó la puerta, hora por hora</b></p>' +
     r.por_hora.map(function (o) { return '<div class="riga"><span class="num">' + esc(o.hora) + ':00</span><span class="st">' + o.mesas + (o.mesas === 1 ? ' mesa' : ' mesas') + ' · ' + o.pax + ' pax</span></div>'; }).join('');
   if (r.fila) h += '<p style="margin:8px 0 0">en la fila: <b style="color:var(--ink)">' + ((+r.fila.esperando || 0) + (+r.fila.avisados || 0)) + '</b> esperando</p>';
@@ -3416,10 +3419,15 @@ function puEditor(E) {
   var ents = Object.keys(PU_ENT);
   ((PU.r && PU.r.programadas) || []).concat((PU.r && PU.r.en_puerta) || []).forEach(function (p) { if (p && p.entrada && ents.indexOf(p.entrada) < 0) ents.push(p.entrada); });
   var h = '<div class="vetro"><h4>🚪 Agregar anfitriona</h4>' + puMsg();
-  if (!STAFF.anf) h += staffAviso();
-  else if (!STAFF.anf.length) h += '<p style="color:var(--urge);font-weight:700">No hay anfitrionas en la lista del local. Las da de alta RRHH.</p>';
-  h += '<p style="margin-bottom:2px"><b style="color:var(--ink)">1 · ¿Quién?</b></p><div class="fila2" style="flex-wrap:wrap">' + (STAFF.anf || []).map(function (s) {
-    return '<button class="azione' + (E.g === s.nombre ? ' oro' : '') + '" style="flex:1 0 30%;margin-top:6px" data-a="puG" data-k="' + esc(s.nombre) + '">' + esc(s.nombre) + '</button>'; }).join('') + '</div>';
+  /* [v0.6.70 · #54] «¿Quién?» = le anfitrionas di cargo (le fisse: Ashlee, Tamara) e poi TUTTO lo staff del giorno (`/turno/estado`, en_plaza): il JL
+     sceglie chi sta alla porta in questo turno. Nessuna lista di nomi scritta nel vetro. Un nome che non c'è lo dà di alta RRHH, e il vetro lo dice. */
+  var _pb = function (s) { return '<button class="azione' + (E.g === s.nombre ? ' oro' : '') + '" style="flex:1 0 30%;margin-top:6px" data-a="puG" data-k="' + esc(s.nombre) + '">' + esc(s.nombre) + '</button>'; };
+  var _anf = STAFF.anf || [], _otr = STAFF.list || [];
+  if (!STAFF.anf && !STAFF.list) h += staffAviso();
+  else if (!_anf.length && !_otr.length) h += '<p style="color:var(--urge);font-weight:700">No hay nadie en la lista del local hoy. La da de alta RRHH.</p>';
+  h += '<p style="margin-bottom:2px"><b style="color:var(--ink)">1 · ¿Quién está en la puerta este turno?</b></p>';
+  if (_anf.length) h += '<div class="fila2" style="flex-wrap:wrap">' + _anf.map(_pb).join('') + '</div>';
+  if (_otr.length) h += '<p style="margin:8px 0 0;font-size:12px;color:var(--ink2)">' + (_anf.length ? 'u otra persona del turno' : 'del personal del turno') + '</p><div class="fila2" style="flex-wrap:wrap">' + _otr.map(_pb).join('') + '</div>';
   h += '<p style="margin:10px 0 2px"><b style="color:var(--ink)">2 · ¿En qué entrada?</b></p><div class="fila2" style="flex-wrap:wrap">' + ents.map(function (c) {
     return '<button class="azione' + (E.ent === c ? ' oro' : '') + '" style="flex:1 0 45%;margin-top:6px" data-a="puE" data-k="' + esc(c) + '">' + esc(puEnt(c)) + '</button>'; }).join('') + '</div>';
   h += '<p style="margin:10px 0 0"><b style="color:var(--ink)">3 · Horario</b></p>' + horasHTML(E);
