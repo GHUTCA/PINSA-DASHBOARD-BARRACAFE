@@ -130,6 +130,10 @@
   .offline{background:rgba(224,82,82,.12);border:1px solid var(--bad);color:var(--bad);
     border-radius:10px;padding:8px 12px;font-size:13px;margin:8px 0;display:none;text-align:center}
   .offline.show{display:block}
+  /* v1.38 · [30-nov · 🍳 COCINA V35 · #39 di Alberto «la carta finita alla barra: un messaggio sul KDS»] la fascia della CARTA: grande, in alto, per chi sta davanti alla stampante */
+  .papel{display:none;margin:8px 0;padding:14px 16px;border-radius:12px;background:#5c1010;border:2px solid #ff6b6b;color:#fff;text-align:center}
+  .papel.show{display:block}.papel .pt{font-size:26px;font-weight:800;letter-spacing:.01em}.papel .ps{font-size:14px;opacity:.9;margin-top:4px}
+  .papel .po{font-size:13px;opacity:.8;margin-top:6px}
   /* v1.29 · [AUT-0688] la fascia del freno ?borde=0: rossa se il freno è acceso, ambra se è scaduto e ignorato */
   .freno{display:none;margin:8px 12px 0;padding:8px 12px;border-radius:8px;font-weight:800;font-size:15px;
     background:rgba(224,82,82,.15);border:1.5px solid var(--bad);color:var(--bad)}
@@ -305,7 +309,7 @@
 <section id="vEntrada">
   <div class="ent-logo">🍳</div>
   <div class="ent-title">KDS · <span id="entLocal">BKS</span></div>
-  <div class="ent-sub">Pantalla de producción · <span id="ver">kds.html · v1.37</span></div>
+  <div class="ent-sub">Pantalla de producción · <span id="ver">kds.html · v1.38</span></div>
   <div class="est-pick">
     <button class="est-btn" id="pickCocina" onclick="pickEst('cocina')"><span class="ico">🍳</span>COCINA</button>
     <button class="est-btn" id="pickBarra"  onclick="pickEst('barra')"><span class="ico">🍸</span>BARRA</button>
@@ -330,6 +334,7 @@
     <button class="salir" onclick="salir()">cambiar</button>
   </div>
   <div class="freno" id="freno"></div>
+  <div class="papel" id="papel" role="alert"></div>
   <div class="offline" id="offline">⚠ Sin conexión — reintentando… la cola puede estar desactualizada</div>
   <div id="grid"></div>
   <div class="esp-title hide" id="espTitle">⏳ En espera</div>
@@ -535,6 +540,36 @@ async function gasPost(action, body) {
 /* ═════ HELPERS ═════ */
 const $ = id => document.getElementById(id);
 const esc = s => (s || '').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* v1.38 · [30-nov · 🍳 COCINA V35 · #39 di Alberto «la carta finita alla barra: un messaggio sul KDS»] LA FASCIA DELLA CARTA.
+   `avisos` = `avisos_papel` del bordo: [{ estacion, impresora, desde_ts }]. La stampante della MIA stazione va in grande; quella di un'altra stazione
+   in una riga sotto (chi è in cucina vede che la barra è senza carta, e può dirlo). Una voce senza stazione conosciuta si mostra lo stesso, mai si butta.
+   PURA sui dati: il banco la chiama. Niente voci ⇒ '' ⇒ nessuna fascia. */
+const PAPEL_NOME = { barra: 'BARRA', cocina: 'COCINA' };
+function papelHtml(avisos, estacion, ora) {
+  const L = (Array.isArray(avisos) ? avisos : []).filter(a => a && typeof a === 'object');
+  if (!L.length) return '';
+  ora = ora || Date.now();
+  const nome = a => PAPEL_NOME[String(a.estacion || '').toLowerCase()] || (a.impresora ? String(a.impresora) : 'UNA IMPRESORA');
+  const hh = t => { try { return Number(t) > 0 ? new Date(Number(t)).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', hour12: false }) : ''; } catch (e) { return ''; } };
+  const min = t => Number(t) > 0 ? Math.max(0, Math.floor((ora - Number(t)) / 60000)) : null;
+  const mie = L.filter(a => String(a.estacion || '').toLowerCase() === String(estacion || '').toLowerCase());
+  const altre = L.filter(a => mie.indexOf(a) < 0);
+  const prima = mie[0] || altre[0];
+  const resto = (mie[0] ? altre : altre.slice(1));
+  const m = min(prima.desde_ts);
+  return '<div class="pt">🧻 SE ACABÓ EL PAPEL EN ' + esc(nome(prima)) + '</div>' +
+    '<div class="ps">' + (hh(prima.desde_ts) ? 'desde las ' + esc(hh(prima.desde_ts)) + (m != null ? ' (hace ' + m + ' min)' : '') + ' · ' : '') +
+    'cambia el rollo y revisa las comandas que no salieron</div>' +   // la ristampa da sola è di STAMPA_FIN_PAPEL_ON (oggi spenta): la fascia non la promette
+
+    (resto.length ? '<div class="po">También sin papel: ' + resto.map(a => esc(nome(a))).join(' · ') + '</div>' : '');
+}
+function papelPinta(avisos, estacion, ora) {
+  try { const el = document.getElementById('papel'); if (!el) return;
+    const h = papelHtml(avisos, estacion, ora);
+    if (!h) { el.classList.remove('show'); el.innerHTML = ''; return; }
+    el.innerHTML = h; el.classList.add('show');
+  } catch (e) { /* la fascia non ferma mai la coda */ }
+}
 /* v1.35 · [22-nov · 🎛 V35 «LA PAROLA È SEGUNDA UNIDAD 2X1» · Alberto: «elimina regalo, metti solo segunda unidad 2x1»] SOLO IL TESTO A VISTA.
    Il nome nel dato resta «X · regalo 2x1»: la precuenta del bordo riconosce la seconda dal suffisso (index.js PC_REG2X1) e le altre porte
    (sala vecchia, QR, GAS) scrivono ancora così. Qui si traduce solo ciò che il cuoco legge; la chiave dei raggruppamenti (r.995) resta grezza. */
@@ -738,7 +773,7 @@ function bordeWriteOn() {
    dall'assenza del marcatore (`via=?` diceva solo «vecchio», non QUANTO).
    Il GAS la scrive nella riga di audit accanto alla via (2 righe, stessa
    sanificazione). Client vecchio = campo assente = il GAS scrive `?`. */
-const KDS_VER = '1.37';   // v1.37 · [29-nov · 🍳 COCINA V35 · A34] la coda vecchia del bordo (`fuente_kds:'pg_vieja'`) si dichiara con la sua ora
+const KDS_VER = '1.38';   // v1.38 · [30-nov · 🍳 COCINA V35 · #39] la fascia della carta finita (`avisos_papel` del bordo) · v1.37 · [29-nov · 🍳 COCINA V35 · A34] la coda vecchia del bordo (`fuente_kds:'pg_vieja'`) si dichiara con la sua ora
 // v1.36 ·   // v1.36 · [25-nov · 🍳 COCINA V35 · AUT-1205] il cartellino 🎁 e agrupaTren leggono solo promo '2x1' (promoCucina)
    // v1.35 · [22-nov · 🎛 V35] «segunda unidad 2x1» al posto di «regalo 2x1», solo a vista (nomVis)
                           // v1.34 · [19-nov · D bis · AUT-1143] anche il KDS di CUCINA chiede barra=1 (C: barra_items su entrambe le sezioni)
@@ -845,6 +880,10 @@ async function leerKds(codigo, estacion) {
            `j.datos.datos`. Senza questa riga la striscia resta vuota PER SEMPRE con tutti i cancelli
            aperti e nessun errore da nessuna parte. Se la chiave non c'è, non si tocca niente. */
         try { if (j.datos.barra_items) j.datos.datos.barra_items = j.datos.barra_items; } catch (e) {}
+        /* v1.38 · [30-nov · 🍳 COCINA V35 · #39] `avisos_papel` arriva ACCANTO a `datos`, come `barra_items` (contratto proposto a ⚙️: elenco di
+           { estacion, impresora, desde_ts }, una voce per stampante il cui ultimo ack è stato EPTR_REC_EMPTY; il bordo la toglie al primo job stampato bene).
+           Assente (leva del bordo spenta, bordo vecchio, ripiego su Google) ⇒ nessuna fascia: il KDS di ieri. */
+        try { j.datos.datos.avisos_papel = Array.isArray(j.datos.avisos_papel) ? j.datos.avisos_papel : null; } catch (e) {}
         /* v1.37 · [29-nov · 🍳 COCINA V35 · A34] PRIMA di `edad_ms`: con PG giù e senza GAS il bordo serve l'ULTIMA coda composta (`fuente_kds:'pg_vieja'`,
            `kds_ts` = quando è stata composta), con sopra l'eco dei pedidos nuovi. Sotto i 5′ sembrava fresca, sopra diceva «Google»: falso tutte e due. */
         try { if (j.datos.fuente_kds === 'pg_vieja') j.datos.datos._pg_vieja_ts = Number(j.datos.kds_ts) || 0; } catch (e) {}
@@ -919,6 +958,7 @@ async function poll(){
     }
     aplicar(r);
     render();
+    papelPinta(r.avisos_papel, STATE.estacion, Date.now());   // v1.38 · #39: dopo render, mai prima (un errore qui non tocca la coda)
   } catch (e) {
     if (e && e.message === 'cargando') {   // [27-ott · 4.3] il bordo c'è, la coda non ancora: si dice questo, non «sin conexión»
       const offC = $('offline'); offC.classList.remove('vieja'); offC.textContent = '⏳ Cargando la cola…'; offC.classList.add('show');
