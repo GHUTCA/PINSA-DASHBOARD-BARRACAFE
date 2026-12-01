@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.92</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.94</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -983,7 +983,7 @@ function jlConti(M) {
    pin_jl, codigo, nombre, dispositivo_id}` con verbo `leer` (all'apertura, una volta) · `confirmar` · `rechazar`. Il `confirmar` di un eliminar
    FA la correccion nel bordo (la `_correccion` di oggi); di un descuento congela la foto del conto, e la consuma il cobro della sala nueva col suo `aut_uid` (⚙️ `_petConsuma`, a leva DESCUENTO_AUT_ON).
    Gli `items` della petición sono le quantità FINALI per id (come la correccion): ciò che esce = la riga del pedido meno la finale. */
-var PET = { lista: null, ped: {}, aperta: null, msg: '', vuelo: false, dubbio: {}, letti: {} };
+var PET = { lista: null, ped: {}, aperta: null, msg: '', vuelo: false, dubbio: {}, letti: {}, tope: '', topePct: 20 };   // [v0.6.73 · D-624] tope: l'id della petición fermata al tetto
 /* ═══ [03-dic · jl v0.6.86 · 🛎 SALA V35 · AUT-1464 · Alberto 12:30 «il garzón da solo senza PIN, avviso al JL»] I DESCUENTOS TOLTI DAL GARZÓN ═══
    Il contratto è di ⚙️ `arq-quitar-sin-pin-su-0d24e5d` @ `ba9687d`: `sala_vista.quitados` accanto a `peticiones` (ultime 4 h, il più recente prima,
    ≤ 30) con `id · mesa · conto_id · fam · etiqueta · pct · sconto · autorizo · chi · ts · min`; a leva QUITAR_SIN_PIN_ON spenta il campo non c'è.
@@ -1049,9 +1049,10 @@ function petTitolo(p) {
   if (petEsFam(p)) return 'FAM · mesa en $0' + (p.fam && p.fam.para ? ' · para ' + p.fam.para : '');   // [v0.6.10 · AUT-1189 ③]
   return (p.clase === 'convenio' ? 'Convenio ' : 'Descuento ') + (p.etiqueta || p.codigo || '') + (p.pct ? ' ' + p.pct + '%' : '');
 }
-async function petPost(verbo, p, pin) {
-  var k = p.id + ':' + verbo, uid = PET.dubbio[k] || ('pet-' + verbo + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+async function petPost(verbo, p, pin, firma) {
+  var k = p.id + ':' + verbo + (firma === true ? ':firma' : ''), uid = PET.dubbio[k] || ('pet-' + verbo + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
   var body = { verbo: verbo, uid_gesto: uid, peticion_id: p.id, pin_jl: pin != null ? pin : SES.pin, codigo: SES.codigo, nombre: SES.user, dispositivo_id: jlDisp() };
+  if (firma === true) body.firma_tope = true;   /* [v0.6.73 · D-624, bordo f2242a8] il SECONDO gesto deliberato del JL oltre il tetto: il bordo lo passa a `_correccion` (Object.assign({}, p, …)) */
   if (DEMO) return petDemo(body);
   var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000);
   try {
@@ -1091,14 +1092,24 @@ function petEsito(r, verbo, tipo) {
 }
 /* [v0.5.3 · D1 di 🎨, decisione del 🎛 «D1: IL PIN SI SCRIVE OGNI VOLTA»] il gesto di denaro lo firma chi è davanti al telefono ADESSO:
    il PIN si scrive nella solicitud ogni volta (come la v50), non si prende dalla sessione. Si legge dal campo e non si conserva. */
-async function petGesto(verbo) {
+/* [v0.6.73 · D-624] il secondo gesto: solo per la petición che il bordo ha appena fermato al tetto */
+function petFirmaBtn(p, letta) {
+  if (!p || PET.tope !== p.id || !letta || p.stato !== 'pendiente') return '';
+  return '<button class="azione rojo" data-a="petFirma"' + (PET.vuelo ? ' disabled' : '') + '>' + (PET.vuelo ? '…' : 'Firmar más del ' + PET.topePct + '%') + '</button>';
+}
+async function petGesto(verbo, firma) {
   var p = (PET.lista || []).filter(function (x) { return x.id === PET.aperta; })[0]; if (!p || PET.vuelo) return;
   if (verbo === 'confirmar' && petSinPorque(p)) { PET.msg = '✋ Falta la explicación del garzón: recházala y que la escriba.'; jlPinta(true); return; }   /* [v0.6.60 · V7] la guardia anche sul gesto */
   var el = document.getElementById('petPin'), pin = String((el && el.value) || '').replace(/\D/g, '');
   if (!DEMO && pin.length < 4) { PET.msg = '✋ Escribe tu PIN de JL para ' + (verbo === 'confirmar' ? 'autorizar' : 'rechazar') + '.'; jlPinta(true); return; }
   PET.vuelo = true; PET.msg = ''; jlPinta(true);
-  var r = await petPost(verbo, p, DEMO ? (pin || 'DEMO') : pin); pin = '';
+  var r = await petPost(verbo, p, DEMO ? (pin || 'DEMO') : pin, verbo === 'confirmar' && firma === true); pin = '';
   PET.vuelo = false; PET.msg = petEsito(r, verbo, petTipoOk(p));
+  /* [v0.6.73 · D-624 · 🟡 di 🍳] il bordo ha fermato l'eliminar al tetto e dice che la firma del JL vale (`firma_jl`): i numeri restano a vista
+     (petEsito mostra il `mensaje` della correzione) e compare il secondo gesto. Ogni altra risposta lo toglie. Il PIN si riscrive: non si conserva. */
+  var _ct = r && r.error === 'supera_tope_eliminar' && r.correccion && r.correccion.firma_jl === true ? r.correccion : null;
+  PET.tope = _ct ? p.id : '';
+  if (_ct) { var _pc = Number(_ct.max_pct); PET.topePct = _pc > 0 && _pc <= 100 ? _pc : 20; PET.msg += ' Si lo autorizas igual, escribe tu PIN y toca «Firmar más del ' + PET.topePct + '%».'; }
   if (r && r.error === 'pedido_cambio') { jlLeggi(); jlPinta(true); return; }   // [v0.4.1] il dettaglio resta aperto: «Rechazar» è il gesto che serve
   if (r && r.ok && r.scritto !== false) { if (verbo === 'confirmar' && r.foto) PET.msg += ' · ' + (petEsFam(p) ? 'mesa en $0' : (r.foto.monto != null ? 'cobra ' + pesos(r.foto.monto) : '')); PET.aperta = null; jlLeggi(); if (!DEMO) { clearTimeout(PET.rilT); PET.rilT = setTimeout(jlLeggi, JL_DOPO_GESTO_MS); } }   // [v0.6.11] una seconda lettura dopo il gesto
   jlPinta(true);
@@ -1149,7 +1160,7 @@ function petDettaglio() {
   h += '</div>' + (PET.msg ? '<div class="vetro alerta"><p>' + esc(PET.msg) + '</p></div>' : '');
   if (p.stato === 'pendiente') {
     if (!SES.pin && !DEMO) h += '<div class="sub">Para autorizar entra con tu PIN desde tu app.</div>';
-    else h += '<button class="azione rojo" data-a="petSi"' + (PET.vuelo ? ' disabled' : '') + '>' + (PET.vuelo ? '…' : SOL_OK[petTipoOk(p)][0]) + '</button><button class="azione" data-a="petNo"' + (PET.vuelo ? ' disabled' : '') + '>Rechazar</button>';
+    else h += '<button class="azione rojo" data-a="petSi"' + (PET.vuelo ? ' disabled' : '') + '>' + (PET.vuelo ? '…' : SOL_OK[petTipoOk(p)][0]) + '</button>' + petFirmaBtn(p, true) + '<button class="azione" data-a="petNo"' + (PET.vuelo ? ' disabled' : '') + '>Rechazar</button>';
   }
   return h;
 }
@@ -1331,7 +1342,7 @@ function detalle(gi, m) {
       (PET.msg && letta ? '<p style="color:' + (PET.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(PET.msg) + '</p>' : '') +
       (letta ? '<div class="leido">✓ leída por ti</div>' : '<button class="azione" data-a="petApri" data-k="' + esc(p.id) + '">Leer la solicitud</button>') +
       '<input id="petPin" class="azione" style="text-align:left;margin-top:8px" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN del JL"' + (letta && !PET.vuelo ? '' : ' disabled') + '>' +
-      '<button class="azione rojo" data-a="petSi"' + (letta && !PET.vuelo && !petSinPorque(p) ? '' : ' disabled') + '>' + (PET.vuelo ? '…' : SOL_OK[petTipoOk(p)][0]) + '</button>' +
+      '<button class="azione rojo" data-a="petSi"' + (letta && !PET.vuelo && !petSinPorque(p) ? '' : ' disabled') + '>' + (PET.vuelo ? '…' : SOL_OK[petTipoOk(p)][0]) + '</button>' + petFirmaBtn(p, letta) +
       (letta ? '<button class="azione" style="min-height:36px;padding:6px;font-size:11.5px;opacity:.8" data-a="petNo"' + (PET.vuelo ? ' disabled' : '') + '>Rechazar</button>' : '') + '</div>';
   } else if (PET.msg && /^✓/.test(PET.msg)) sol = '<div class="vetro lume"><h4>' + esc(PET.msg) + '</h4><p>El garzón recibe la confirmación en su teléfono. Queda escrito con tu nombre y el motivo.</p></div>';
   var url = jlSessioneCompleta() ? esc(jlSalaUrl(g, x.m)) : '';
@@ -3673,6 +3684,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'petChiudi') { PET.aperta = null; PET.msg = ''; jlPinta(true); }
   else if (a === 'petSi') { petGesto('confirmar'); }
   else if (a === 'petNo') { petGesto('rechazar'); }
+  else if (a === 'petFirma') { petGesto('confirmar', true); }   // [v0.6.73 · D-624]
   else if (a === 'cjAbre') { var me = el.getAttribute('data-k'), m = ((CJ.st && CJ.st.meseros) || []).filter(function (x) { return x.mesero === me; })[0];
     if (m) { CJ.msg = ''; CJ.ret = { mesero: m.mesero, att: m, uid: CJ.dubbio[m.mesero] || cjUid('CJ-RIT'), monto: '', conf: 0, confOk: 0 }; jlPinta(); } }
   else if (a === 'cjRet') { if (CJ.ret) { var mi = document.getElementById('cjMonto'); if (mi) CJ.ret.monto = mi.value; } cjRetEnviar(); }
