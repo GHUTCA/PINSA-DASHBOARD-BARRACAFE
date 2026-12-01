@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.70</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.71</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.70'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.71'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1000,8 +1000,24 @@ async function jlOcchiGiro() {
   }
   if (VISTA.tab === 0 && !VISTA.aperta) jlPinta();
 }
-function jlSinRetirar(ora) {   /* [v0.6.59] `sdpFerme` di 🖐 (b575377), sulla forma viva di /sdp-cola */
+/* [01-dic · v0.6.71 · 🛎 SALA V35 · #8 · AUT-1410] IL GIUDIZIO DEL LATIDO. Il bordo (🍳 `f2004a5`, borde v0.221.282) mette in `/sdp-cola` il `latido`
+   delle Epson, `{ hace_s, stato: { cocina|barra: { poll_hace_s, coda_n, coda_hace_s, carta, status } } }`: è lo stesso stato da cui partono i Telegram
+   all'admin (`latidoGiudica`). Il vetro lo giudica con LE STESSE soglie, copiate qui da `src/latido_epson.js` (LAT_CODA_MS 90 s · LAT_MUTA_MS 4′ ·
+   la «notte» 04-12 senza l'avviso «muta»): una regola sola. Senza `latido` (spento, o più vecchio di 3′: il bordo lo toglie) ⇒ la regola di prima. */
+var LAT_CODA_S = 90, LAT_MUTA_S = 240;
+function jlOraSantiago(ms) { try { return Number(new Date(ms).toLocaleString('en-US', { timeZone: 'America/Santiago', hour: 'numeric', hour12: false })) % 24; } catch (e) { return new Date(ms).getHours(); } }
+function jlLatidoMale(lat, ora) {
+  var st = lat && lat.stato; if (!st || typeof st !== 'object') return null;
+  var h = jlOraSantiago(ora || Date.now()), notte = h >= 4 && h < 12, out = [];
+  Object.keys(st).forEach(function (k) { var x = st[k] || {}, c = x.carta;
+    if (c === 'finita' || c === 'tapa' || c === 'poca') out.push({ st: k, motivo: c, cola: +x.coda_n || 0, hace_s: null });
+    else if (typeof x.coda_hace_s === 'number' && x.coda_hace_s > LAT_CODA_S) out.push({ st: k, motivo: 'coda', cola: +x.coda_n || 0, hace_s: x.coda_hace_s });
+    else if (typeof x.poll_hace_s === 'number' && x.poll_hace_s > LAT_MUTA_S && !notte) out.push({ st: k, motivo: 'muta', cola: +x.coda_n || 0, hace_s: x.poll_hace_s }); });
+  return out;
+}
+function jlSinRetirar(ora) {   /* [v0.6.59] `sdpFerme` di 🖐 (b575377), sulla forma viva di /sdp-cola · [v0.6.71] prima il giudizio del latido */
   var j = OCCHI.sdp; if (!j || !OCCHI.sdpTs || (ora || Date.now()) - OCCHI.sdpTs > SDP_VECCHIA_MS) return null;
+  var lm = jlLatidoMale(j.latido, ora); if (lm) return lm.length ? lm : null;   // [v0.6.71] il latido c'è: decide lui, anche quando dice «tutto bene»
   var cola = (+(j.cola_borde && j.cola_borde.n) || 0) + (+(j.cola_gas && j.cola_gas.n) || 0); if (cola <= 0) return null;
   var st = j.stampanti || {}, male = Object.keys(st).map(function (k) { var h = st[k] && st[k].ultimo_poll_hace_s; return { st: k, hace_s: typeof h === 'number' ? h : null, cola: cola }; })
     .filter(function (x) { return x.hace_s == null || x.hace_s > SDP_FERMA_S; });
@@ -1017,7 +1033,14 @@ function jlAyerHtml() {
 }
 function jlOcchiHtml() {
   var h = '', sp = jlSinRetirar(Date.now());
-  if (sp) h += '<div class="vetro alerta"><h4>🖨 Impresora sin retirar</h4>' + sp.map(function (x) { return '<div class="riga"><span><b>' + esc(/coc/i.test(x.st) ? 'Cocina' : /bar/i.test(x.st) ? 'Barra' : x.st) + '</b><small>' + x.cola + ' en cola · ' + (x.hace_s == null ? 'el sistema no sabe cuándo retiró' : 'no retira hace ' + Math.max(1, Math.round(x.hace_s / 60)) + ' min') + '</small></span></div>'; }).join('') + '<p>Los platos no salen en papel: mira la impresora (papel, cable, encendida).</p></div>';
+  /* [v0.6.71] la frase per motivo (il latido); senza motivo, quella di prima. Colore (codice dei colori, Alberto 30-nov): ROSSO = i chit non escono adesso;
+     AMBRA = «queda poco papel», da sapere prima che si corti. */
+  var _qd = function (x) { var n = x.cola + ' en cola', m = x.hace_s == null ? 0 : Math.max(1, Math.round(x.hace_s / 60));
+    if (x.motivo === 'finita') return 'se acabó el papel · ' + n; if (x.motivo === 'tapa') return 'la tapa está abierta · ' + n; if (x.motivo === 'poca') return 'queda poco papel: cambia el rollo antes de que se corte';
+    if (x.motivo === 'coda') return n + ' · no salen hace ' + m + ' min'; if (x.motivo === 'muta') return 'no late hace ' + m + ' min · ' + n;
+    return n + ' · ' + (x.hace_s == null ? 'el sistema no sabe cuándo retiró' : 'no retira hace ' + m + ' min'); };
+  if (sp) { var _solo = sp.every(function (x) { return x.motivo === 'poca'; });
+    h += '<div class="vetro ' + (_solo ? 'lume' : 'alerta') + '"><h4>🖨 ' + (_solo ? 'Impresora: queda poco papel' : 'Impresora sin retirar') + '</h4>' + sp.map(function (x) { return '<div class="riga"><span><b>' + esc(/coc/i.test(x.st) ? 'Cocina' : /bar/i.test(x.st) ? 'Barra' : x.st) + '</b><small>' + esc(_qd(x)) + '</small></span></div>'; }).join('') + (_solo ? '' : '<p>Los platos no salen en papel: mira la impresora (papel, tapa, cable, encendida).</p>') + '</div>'; }
   return h;
 }
 function servicio() {
