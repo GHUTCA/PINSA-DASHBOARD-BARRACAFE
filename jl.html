@@ -1536,9 +1536,43 @@ async function gesto86(id, value) {
 /* [24-nov · v0.6.12 · Alberto, tab Local: «liste interminabili»] Turno e 86 sono card che si aprono e si chiudono con un tocco sul titolo.
    Chiuse mostrano il riassunto («Turno · 14 de 18 plazas · faltan 4» · «86 · 7 agotados»); l'avviso rosso delle plazas senza garzón e il suo
    bottone restano visibili anche a card chiusa, e così il codice del giorno. Nascono CHIUSE; la scelta si ricorda nel telefono (`jl_local_aperte`). */
-var LOC = (function () { var o = null; try { o = JSON.parse(localStorage.getItem('jl_local_aperte') || 'null'); } catch (e) {} return { turno: !!(o && o.turno), a86: !!(o && o.a86), puerta: !!(o && o.puerta), lista: !!(o && o.lista) }; })();
-function locSalva() { try { localStorage.setItem('jl_local_aperte', JSON.stringify({ turno: LOC.turno, a86: LOC.a86, puerta: LOC.puerta, lista: LOC.lista })); } catch (e) {} }
+var LOC = (function () { var o = null; try { o = JSON.parse(localStorage.getItem('jl_local_aperte') || 'null'); } catch (e) {} return { turno: !!(o && o.turno), a86: !!(o && o.a86), puerta: !!(o && o.puerta), lista: !!(o && o.lista), elim: !!(o && o.elim) }; })();
+function locSalva() { try { localStorage.setItem('jl_local_aperte', JSON.stringify({ turno: LOC.turno, a86: LOC.a86, puerta: LOC.puerta, lista: LOC.lista, elim: LOC.elim })); } catch (e) {} }
 function locTitolo(a, aperta, html) { return '<h4 data-a="' + a + '" style="cursor:pointer;display:flex;align-items:center;gap:6px">' + html + '<span style="margin-left:auto;color:var(--ink2);font-size:14px">' + (aperta ? '▾' : '▸') + '</span></h4>'; }
+/* ═══ [01-dic · v0.6.72 · 🛎 SALA V35 · #6 «Eliminaciones de hoy» · contratto di ⚙️ ARQ «I NOMI DEI CAMPI DI #10 E #6»] ═══
+   LETTURA `POST /caja/<LOCAL>` `{ verbo: 'eliminaciones_hoy', pin_jl }` ⇒ `{ ok, dia, n, monto, por_persona: [{quien, n, monto}], filas: [{ts, mesa, quien,
+   items: [{nombre, qty}], monto, motivo, via, merma}] }`, le filas dalla più recente. Leva del bordo ELIMINACIONES_HOY_ON (spenta ⇒ `ruta_apagada`: la card
+   non si mostra). Si legge solo con la card aperta e la tab Local davanti, al più ogni JL_POLL_MS: una lettura in più, non un poll nuovo per tutti.
+   Colore (codice dei colori di Alberto, 30-nov): NEUTRO, non è un danno in corso; ROSSO solo la merma (prodotto già fatto). */
+var EL = { r: null, err: '', ts: 0, volo: false };
+var EL_VIA = { peticion: 'pedido al JL', jl: 'el JL', no_producido: 'no producido', otra: 'otra' };
+async function elGiro() {
+  if (!LOC.elim || VISTA.tab !== 1 || EL.volo || (!SES.pin && !DEMO) || Date.now() - EL.ts < JL_POLL_MS) return;
+  EL.volo = true; EL.ts = Date.now(); var r = null;
+  try { r = await cjPost({ verbo: 'eliminaciones_hoy', pin_jl: SES.pin }); } catch (e) { r = null; EL.err = e && e.message === 'timeout' ? 'sin respuesta' : 'sin conexión'; }
+  EL.volo = false;
+  if (r && r.ok) { EL.r = r; EL.err = ''; } else if (r) { EL.err = r.error || 'error'; if (r.error === 'ruta_apagada') EL.r = null; }
+  if (VISTA.tab === 1) jlPinta();
+}
+/* il contenuto. Pura sui dati (r, err, aperta): il banco la chiama. */
+function elHtml(r, err, aperta) {
+  if (err === 'ruta_apagada') return '';   // la leva del bordo è spenta: la card non c'è
+  var tit = '🧾 Eliminaciones de hoy' + (r && r.ok ? '<span class="pill no">' + (+r.n || 0) + ' · ' + pesos(+r.monto || 0) + '</span>' : '');
+  var h = '<div class="vetro">' + locTitolo('elT', aperta, tit);
+  if (!aperta) return h + '</div>';
+  if (!r || !r.ok) return h + '<p>' + (err ? '⚠️ No pude leer las eliminaciones (' + esc(err) + '): no invento.' : 'Leyendo…') + '</p></div>';
+  var fs = Array.isArray(r.filas) ? r.filas : [], pp = (Array.isArray(r.por_persona) ? r.por_persona : []).slice().sort(function (a, b) { return (+b.monto || 0) - (+a.monto || 0); });
+  if (!fs.length) return h + '<p>Hoy nadie eliminó nada.</p></div>';
+  if (pp.length) h += '<p style="margin:4px 0 2px"><b style="color:var(--ink)">Por persona</b></p>' + pp.map(function (p) {
+    return '<div class="riga"><span><b>' + esc(p.quien || '(sin nombre)') + '</b></span><span class="st num">' + (+p.n || 0) + ' · ' + pesos(+p.monto || 0) + '</span></div>'; }).join('');
+  h += '<p style="margin:10px 0 2px"><b style="color:var(--ink)">Una por una</b></p>' + fs.map(function (f) {
+    var cosa = (Array.isArray(f.items) ? f.items : []).map(function (i) { var q = +i.qty || 1; return (q > 1 ? q + '× ' : '') + (i.nombre || ''); }).filter(Boolean).join(', ');
+    return '<div class="riga" style="align-items:flex-start' + (f.merma ? ';border-color:var(--urge)' : '') + '"><span><b>Mesa ' + esc(f.mesa) + ' · ' + esc(cosa || '—') + '</b>' +
+      '<small>' + esc(ppHora(+f.ts || 0)) + ' · ' + esc(f.quien || '(sin nombre)') + ' · ' + esc(EL_VIA[f.via] || f.via || '') + (f.motivo ? ' · ' + esc(f.motivo) : '') + (f.merma ? ' · <b style="color:var(--urge)">merma</b>' : '') + '</small></span>' +
+      '<span class="st num">' + pesos(+f.monto || 0) + '</span></div>'; }).join('');
+  return h + '</div>';
+}
+function cardElim() { elGiro(); return elHtml(EL.r, EL.err, LOC.elim); }
 function card86() {
   if (L86.apagado) return '<div class="vetro"><h4>86 · se acabó</h4><p>El 86 del bordo está apagado: ' + (jlTurnoBordo() ? 'avisa a Alberto.' : 'míralo en tu app de siempre.') + '</p></div>';   // [AUT-1221]
   if (!L86.ids) return '<div class="vetro"><h4>86 · se acabó</h4><p>' + (L86.err ? 'No pude leer el 86 (' + esc(L86.err) + ').' : 'Leyendo el 86…') + '</p></div>';
@@ -1638,7 +1672,7 @@ async function lsHacer() {
 }
 lsReset();
 /* v43 della demo: Local = Turno + 86. L'86, il gesto più frequente in servizio, in fondo vicino al pollice. */
-function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
+function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + cardElim() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
 /* ═══ [v0.3.0 · FASE 2 · LA CAJA MINIMA — solo vetro, ordine di Alberto mer 18 «fai programmare app JL appena possibile»] ═══
    Gli STESSI verbi e gli STESSI payload che `app_jl.html` v1.44.x manda oggi (`cajaPost1`, r.663-954), nessuna rotta nuova:
    `POST /caja/<local>?t=` text/plain · `estado` · `ritiro` CONTATO (`monto`, `esperado_ora`, `uid_gesto`, e `confirmo_sobre_esperado:1` dopo il «Sí»)
@@ -2519,6 +2553,11 @@ var CJ_DEMO = { ritiri: [], aviso: true, sobres: [{ sobre_nro: '1114', ts_hecho:
   meseros: { Gabriel: { mesero: 'Gabriel', en_mano: 32000, ventas_efectivo: 29000, propina_efectivo: 3000 }, Diego: { mesero: 'Diego', en_mano: 16500, ventas_efectivo: 15000, propina_efectivo: 1500 } },
   cierres: [{ nombre: 'Carla', ts: '2026-11-20T19:40:00' }] };
 function cjDemo(p) {
+  if (p.verbo === 'eliminaciones_hoy') { var _t = Date.now(); return { ok: true, dia: 'prueba', n: 3, monto: 19700,   /* [v0.6.72 · #6] la forma del contratto di ⚙️ */
+    por_persona: [{ quien: 'Gabriel', n: 2, monto: 12800 }, { quien: 'JL Ana', n: 1, monto: 6900 }],
+    filas: [{ ts: _t - 5 * 60000, mesa: '79', quien: 'Gabriel', items: [{ nombre: 'Pisco sour', qty: 1 }], monto: 5900, motivo: 'no_le_gusto', via: 'peticion', merma: false },
+      { ts: _t - 40 * 60000, mesa: '61', quien: 'JL Ana', items: [{ nombre: 'Tabla Ganadera', qty: 1 }], monto: 6900, motivo: 'error de comanda', via: 'jl', merma: true },
+      { ts: _t - 70 * 60000, mesa: '84', quien: 'Gabriel', items: [{ nombre: 'Papas fritas', qty: 2 }], monto: 6900, motivo: '', via: 'no_producido', merma: false }] }; }
   var D = CJ_DEMO, ms = Object.keys(D.meseros).map(function (k) { return D.meseros[k]; });
   if (p.verbo === 'estado') return { ok: true, totale_en_mano: ms.reduce(function (a, m) { return a + m.en_mano; }, 0),
     aviso: D.aviso && ms.some(function (m) { return m.en_mano > 0; }) ? { abierto: true, scade_ts: (D.scade || (D.scade = Date.now() + 17 * 60000)) } : null,
@@ -3174,7 +3213,8 @@ document.querySelector('.app').addEventListener('click', function (ev) {
     jlPinta(true); document.getElementById('body').scrollTop = 0; }
   else if (a === 'tabCaja') { ir(2); }
   else if (a === 'locT') { LOC.turno = !LOC.turno; locSalva(); jlPinta(true); }   // [v0.6.12] ⑥
-  else if (a === 'puT') { LOC.puerta = !LOC.puerta; locSalva(); jlPinta(true); }   // [v0.6.27 · P3] la porta
+  else if (a === 'puT') { LOC.puerta = !LOC.puerta; locSalva(); jlPinta(true); }
+  else if (a === 'elT') { LOC.elim = !LOC.elim; locSalva(); EL.ts = 0; jlPinta(true); }   // [v0.6.72 · #6] aperta ⇒ si legge subito   // [v0.6.27 · P3] la porta
   else if (a === 'puAdd') { staffCarga(); PU.msg = ''; LV.msg = ''; LV.pl = null; LV.arm = null; LV.ed = { modo: 'puerta', g: null, ent: null, e: '19:00', s: '01:00' }; jlPinta(true); document.getElementById('body').scrollTop = 0; }
   else if (a === 'puG') { if (LV.ed && LV.ed.modo === 'puerta') { LV.ed.g = el.getAttribute('data-k'); jlPinta(true); } }
   else if (a === 'puE') { if (LV.ed && LV.ed.modo === 'puerta') { LV.ed.ent = el.getAttribute('data-k'); jlPinta(true); } }
