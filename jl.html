@@ -1633,9 +1633,14 @@ var LS_ERR = { telefono_forma: 'Revisa el celular: en Chile son 9 números y emp
    🔒 IL DOCUMENTO: vive solo nel campo e nella memoria del foglio (`GR.doc`) fino alla risposta, poi si svuota SEMPRE, qualunque sia l'esito. Mai
    localStorage, mai console, mai nella chiave del gesto (`uid_gesto` è casuale). Il vetro non lo ripete nemmeno nella conferma. Un gesto irreversibile
    ⇒ due tocchi: «Borrar a la guía del sistema» apre la conferma, «Sí, borrar» la manda. */
-var GR = { aperta: false, tipo: 'rut', doc: '', conf: false, uid: '', vuelo: false, msg: '' };
+var GR = { aperta: false, tipo: 'rut', doc: '', conf: false, uid: '', imp: '', vuelo: false, msg: '' };   // imp: l'impronta (hash corto) del documento dell'invio in dubbio, MAI il documento
 var GR_ERR = { doc_tipo: 'Elige el tipo de documento.', doc_forma: 'Escribe el número del documento.', ruta_apagada: 'El borrado de guías está apagado.', pin_jl_invalido: 'Tu PIN no vale ahora: entra de nuevo.', pin_jl_requerido: 'Entra con tu PIN de JL.', uid_gesto_invalido: 'Vuelve a intentarlo.', uid_gesto_missing: 'Vuelve a intentarlo.' };
 function grOn() { return !DEMO && salLocale('guia_revoca_on'); }
+/* [W6 di 🍳 «SECONDA TESTA C2 LA COPPIA»] RUT sbagliato, rete persa, RUT giusto riscritto ⇒ lo stesso uid_gesto ⇒ il bordo rispondeva col ricordo del primo
+   («no_existe») senza chiamare PG, e la guía giusta NON era borrata. L'uid si riusa solo se l'impronta è la stessa. L'impronta: FNV-1a 32 bit di tipo +
+   cifre/lettere, in base 36. Vive solo nella memoria della pagina, come l'uid; non esce dal telefono e da lei il documento non si ricava in pratica. */
+function grImpronta(tipo, doc) { var t = String(tipo || '') + ':' + String(doc || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), h = 0x811c9dc5;
+  for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); }
 function grUid() { return 'gre-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
 /* l'esito in parole. Pura. */
 function grEsito(j) {
@@ -1665,13 +1670,14 @@ function grPre() { grLeggi(); GR.msg = '';
 async function grSi() {
   if (GR.vuelo || !GR.conf) return;
   var doc = String(GR.doc || '').trim(); if (!doc) { GR.conf = false; jlPinta(true); return; }
-  if (!GR.uid) GR.uid = grUid();
+  var _imp = grImpronta(GR.tipo, doc); if (GR.uid && GR.imp && GR.imp !== _imp) GR.uid = '';   // [W6] un altro documento è un altro gesto
+  if (!GR.uid) GR.uid = grUid(); GR.imp = _imp; _imp = '';
   GR.vuelo = true; jlPinta(true);
   var j = null; try { j = await cjPost({ verbo: 'guia_revoca', pin_jl: SES.pin, uid_gesto: GR.uid, doc_tipo: GR.tipo, doc_num: doc }); } catch (e) { j = null; }
   doc = ''; GR.doc = ''; var el = document.getElementById('grDoc'); if (el) el.value = '';   // 🔒 il documento si svuota SEMPRE, qualunque sia l'esito
   GR.vuelo = false; GR.conf = false;
   if (!j) GR.msg = '⏳ No sé si se borró: escribe el documento y toca de nuevo; si ya se borró, el sistema lo dice.';   // il uid resta: il ritocco è lo stesso gesto
-  else { if (j.definitivo !== false) GR.uid = ''; GR.msg = grEsito(j); }
+  else { if (j.definitivo !== false) { GR.uid = ''; GR.imp = ''; } GR.msg = grEsito(j); }
   jlPinta(true);
 }
 function cardLista() {
