@@ -1589,7 +1589,7 @@ var LS_ERR = { telefono_forma: 'Revisa el celular: en Chile son 9 números y emp
    `cliente_id` lo conia il telefono e resta lo stesso finché non c'è una risposta definitiva (il ritento è lo stesso gesto: `ya:true`). Leva del bordo
    `cliente_empresa_on` da /salud: spenta ⇒ la card non c'è. 🔒 RUT, email e giro vivono SOLO nella memoria del foglio aperto (`CE.f`) e nel corpo verso il
    bordo: mai localStorage, mai log. Dopo la risposta buona si svuotano, e il vetro mostra solo il nome. Il bordo non rimanda mai il RUT. */
-var CE = { aperta: false, f: {}, uid: '', vuelo: false, msg: '' };
+var CE = { aperta: false, f: {}, uid: '', sig: '', vuelo: false, msg: '' };   // sig: i campi dell'invio col cliente_id ancora in dubbio (solo memoria)
 var CE_CAMPI = [['rut', 'RUT de la empresa', 'text', 20], ['razon_social', 'Razón social', 'text', 120], ['giro', 'Giro', 'text', 120], ['email_factura', 'Email para la factura', 'email', 120], ['direccion', 'Dirección (opcional)', 'text', 200], ['comuna', 'Comuna (opcional)', 'text', 60]];
 var CE_ERR = { rut_invalido: 'El RUT no es válido: revisa el dígito verificador.', razon_social_vacia: 'Falta la razón social.', giro_vacio: 'Falta el giro.', email_invalido: 'El email para la factura no es válido.',
   pin_jl_requerido: 'Entra con tu PIN de JL.', pin_invalido: 'Tu PIN no vale ahora: entra de nuevo.', ruta_apagada: 'El registro de clientes está apagado.', cliente_id_forma: 'Vuelve a intentarlo.', rate_limit: 'Espera un minuto y vuelve a intentarlo.' };
@@ -1616,7 +1616,12 @@ async function ceVai() {
   if (CE.vuelo) return; ceLeggi();
   if (!SES.pin) { CE.msg = 'Entra con tu PIN de JL.'; jlPinta(true); return; }
   var f = CE.f; if (!String(f.rut || '').trim() || !String(f.razon_social || '').trim() || !String(f.giro || '').trim() || !String(f.email_factura || '').trim()) { CE.msg = 'Faltan datos: RUT, razón social, giro y email.'; jlPinta(true); return; }
-  if (!CE.uid) CE.uid = ceUuid();
+  /* [V8 di 🍳 «SECONDA TESTA #11 LA COPPIA»] lo stesso cliente_id è lo stesso gesto: se dopo la rete incerta il JL ha corretto un campo, è un gesto
+     nuovo (uid nuovo). Con lo stesso uid il bordo rispondeva ya:true coi dati di prima, e la correzione non entrava. Con un uid nuovo e lo stesso RUT
+     il bordo dice ya_registrado col nome che c'è: la verità. */
+  var _sig = JSON.stringify(CE_CAMPI.map(function (c) { return String(f[c[0]] || '').trim(); }));
+  if (CE.uid && CE.sig && CE.sig !== _sig) CE.uid = '';
+  if (!CE.uid) CE.uid = ceUuid(); CE.sig = _sig; _sig = '';
   var body = { cliente_id: CE.uid, rut: f.rut, razon_social: f.razon_social, giro: f.giro, email_factura: f.email_factura, ts: new Date().toISOString(), pin_jl: SES.pin };
   if (String(f.direccion || '').trim()) body.direccion = f.direccion; if (String(f.comuna || '').trim()) body.comuna = f.comuna;
   CE.vuelo = true; CE.msg = ''; jlPinta(true);
@@ -1624,8 +1629,8 @@ async function ceVai() {
   try { var r = await fetch(CFG.BORDE + '/clienteEmpresa/' + encodeURIComponent(CFG.LOCAL), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Borde-Token': CFG.T },
       body: JSON.stringify(body), signal: ctrl.signal, cache: 'no-store' }); j = await r.json().catch(function () { return null; }); } catch (e) { j = null; }
   clearTimeout(to); body = null; CE.vuelo = false;
-  if (j && j.ok === true) { CE.f = {}; CE.uid = ''; CE.msg = '✓ ' + (j.ya ? 'Ya quedó registrado: ' : 'Registrado: ') + String(j.nombre || ''); }
-  else if (j && j.ok === false) { if (j.definitivo !== false) CE.uid = ''; if (j.error === 'ya_registrado') CE.f = {}; CE.msg = ceErr(j); }
+  if (j && j.ok === true) { CE.f = {}; CE.uid = ''; CE.sig = ''; CE.msg = '✓ ' + (j.ya ? 'Ya quedó registrado: ' : 'Registrado: ') + String(j.nombre || ''); }
+  else if (j && j.ok === false) { if (j.definitivo !== false) { CE.uid = ''; CE.sig = ''; } if (j.error === 'ya_registrado') CE.f = {}; CE.msg = ceErr(j); }
   else CE.msg = '⏳ No sé si quedó registrado: toca «Registrar» de nuevo, no se duplica.';   // il cliente_id resta: il ritocco è lo stesso gesto
   jlPinta(true);
 }
