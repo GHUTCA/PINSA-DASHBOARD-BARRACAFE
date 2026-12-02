@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.78</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.79</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.78'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.79'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1584,6 +1584,51 @@ function lsProyOn() { return DEMO || jlLevaLocali(SAL && SAL.miembro_proyectos_o
 var LS_ERR = { telefono_forma: 'Revisa el celular: en Chile son 9 números y empieza con 9.', uid_forma: 'No se pudo: toca «Hacerlo» otra vez.',
   consenso_forma: 'Eso no se puede retirar desde aquí.', pin_jl_invalido: 'Tu PIN no vale para el sistema ahora: entra de nuevo desde tu app.',
   pin_jl_requerido: 'Falta tu PIN: entra de nuevo desde tu app.', sesion_invalida: 'Tu sesión se cerró: entra de nuevo desde tu app.' };
+/* ═══ [02-dic · v0.6.79 · 🛎 SALA V35 · #11 «Registrar cliente empresa» · contratto di ⚙️ «IL CONTRATTO DEL BORDO, ADESSO E NON MAR 01» · bordo 7341c52] ═══
+   `POST /clienteEmpresa/<LOCAL>` · header X-Borde-Token · `{cliente_id, rut, razon_social, giro, email_factura, direccion?, comuna?, ts, pin_jl}`.
+   `cliente_id` lo conia il telefono e resta lo stesso finché non c'è una risposta definitiva (il ritento è lo stesso gesto: `ya:true`). Leva del bordo
+   `cliente_empresa_on` da /salud: spenta ⇒ la card non c'è. 🔒 RUT, email e giro vivono SOLO nella memoria del foglio aperto (`CE.f`) e nel corpo verso il
+   bordo: mai localStorage, mai log. Dopo la risposta buona si svuotano, e il vetro mostra solo il nome. Il bordo non rimanda mai il RUT. */
+var CE = { aperta: false, f: {}, uid: '', vuelo: false, msg: '' };
+var CE_CAMPI = [['rut', 'RUT de la empresa', 'text', 20], ['razon_social', 'Razón social', 'text', 120], ['giro', 'Giro', 'text', 120], ['email_factura', 'Email para la factura', 'email', 120], ['direccion', 'Dirección (opcional)', 'text', 200], ['comuna', 'Comuna (opcional)', 'text', 60]];
+var CE_ERR = { rut_invalido: 'El RUT no es válido: revisa el dígito verificador.', razon_social_vacia: 'Falta la razón social.', giro_vacio: 'Falta el giro.', email_invalido: 'El email para la factura no es válido.',
+  pin_jl_requerido: 'Entra con tu PIN de JL.', pin_invalido: 'Tu PIN no vale ahora: entra de nuevo.', ruta_apagada: 'El registro de clientes está apagado.', cliente_id_forma: 'Vuelve a intentarlo.', rate_limit: 'Espera un minuto y vuelve a intentarlo.' };
+function ceOn() { return !DEMO && salLocale('cliente_empresa_on'); }
+function ceUuid() { try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {} var h = '0123456789abcdef', u = ''; for (var i = 0; i < 36; i++) { u += (i === 8 || i === 13 || i === 18 || i === 23) ? '-' : i === 14 ? '4' : i === 19 ? h[8 + Math.floor(Math.random() * 4)] : h[Math.floor(Math.random() * 16)]; } return u; }
+/* il messaggio di un no, in parole. Pura. */
+function ceErr(j) { var e = j && j.error;
+  if (e === 'ya_registrado') return 'Ya está registrado como ' + String(j.nombre || 'otro cliente') + ': no se creó otro.';
+  if (e === 'campo_largo') return 'Un campo es demasiado largo' + (j.max ? ' (máximo ' + j.max + ')' : '') + '.';
+  if (e === 'pin_bloqueado') return 'PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') + '.';
+  if (e === 'pg_no_responde') return j.mensaje || 'No pude revisar si ya está registrado: reintenta.';
+  return CE_ERR[e] || ('No se registró (' + String(e || 'error') + ').'); }
+function ceLeggi() { CE_CAMPI.forEach(function (c) { var el = document.getElementById('ce_' + c[0]); if (el) CE.f[c[0]] = el.value; }); }
+function cardEmpresa() {
+  if (!ceOn() && !DEMO) return '';
+  var h = '<div class="vetro">' + locTitolo('ceT', CE.aperta, '🏢 Registrar cliente empresa');
+  if (!CE.aperta) return h + '</div>';
+  h += '<p style="font-size:12px;color:var(--ink2);margin:4px 0 6px">Para la cuenta corriente y la factura. Queda firmado a tu nombre.</p>';
+  h += CE_CAMPI.map(function (c) { return '<input id="ce_' + c[0] + '" class="azione" style="text-align:left;margin-top:6px" type="' + c[2] + '" maxlength="' + c[3] + '" autocomplete="off" placeholder="' + esc(c[1]) + '" value="' + esc(CE.f[c[0]] || '') + '"' + (CE.vuelo ? ' disabled' : '') + '>'; }).join('');
+  if (CE.msg) h += '<p style="color:' + (CE.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(CE.msg) + '</p>';
+  return h + '<button class="azione oro" style="margin-top:8px" data-a="ceVai"' + (CE.vuelo ? ' disabled' : '') + '>' + (CE.vuelo ? '…' : 'Registrar') + '</button></div>';
+}
+async function ceVai() {
+  if (CE.vuelo) return; ceLeggi();
+  if (!SES.pin) { CE.msg = 'Entra con tu PIN de JL.'; jlPinta(true); return; }
+  var f = CE.f; if (!String(f.rut || '').trim() || !String(f.razon_social || '').trim() || !String(f.giro || '').trim() || !String(f.email_factura || '').trim()) { CE.msg = 'Faltan datos: RUT, razón social, giro y email.'; jlPinta(true); return; }
+  if (!CE.uid) CE.uid = ceUuid();
+  var body = { cliente_id: CE.uid, rut: f.rut, razon_social: f.razon_social, giro: f.giro, email_factura: f.email_factura, ts: new Date().toISOString(), pin_jl: SES.pin };
+  if (String(f.direccion || '').trim()) body.direccion = f.direccion; if (String(f.comuna || '').trim()) body.comuna = f.comuna;
+  CE.vuelo = true; CE.msg = ''; jlPinta(true);
+  var j = null, ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 9000);
+  try { var r = await fetch(CFG.BORDE + '/clienteEmpresa/' + encodeURIComponent(CFG.LOCAL), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Borde-Token': CFG.T },
+      body: JSON.stringify(body), signal: ctrl.signal, cache: 'no-store' }); j = await r.json().catch(function () { return null; }); } catch (e) { j = null; }
+  clearTimeout(to); body = null; CE.vuelo = false;
+  if (j && j.ok === true) { CE.f = {}; CE.uid = ''; CE.msg = '✓ ' + (j.ya ? 'Ya quedó registrado: ' : 'Registrado: ') + String(j.nombre || ''); }
+  else if (j && j.ok === false) { if (j.definitivo !== false) CE.uid = ''; if (j.error === 'ya_registrado') CE.f = {}; CE.msg = ceErr(j); }
+  else CE.msg = '⏳ No sé si quedó registrado: toca «Registrar» de nuevo, no se duplica.';   // il cliente_id resta: il ritocco è lo stesso gesto
+  jlPinta(true);
+}
 function cardLista() {
   if (!lsHostOn()) return '';
   var ap = !!LOC.lista;
@@ -1638,7 +1683,7 @@ async function lsHacer() {
 }
 lsReset();
 /* v43 della demo: Local = Turno + 86. L'86, il gesto più frequente in servizio, in fondo vicino al pollice. */
-function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
+function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + card86() + cardLista() + cardEmpresa(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
 /* ═══ [v0.3.0 · FASE 2 · LA CAJA MINIMA — solo vetro, ordine di Alberto mer 18 «fai programmare app JL appena possibile»] ═══
    Gli STESSI verbi e gli STESSI payload che `app_jl.html` v1.44.x manda oggi (`cajaPost1`, r.663-954), nessuna rotta nuova:
    `POST /caja/<local>?t=` text/plain · `estado` · `ritiro` CONTATO (`monto`, `esperado_ora`, `uid_gesto`, e `confirmo_sobre_esperado:1` dopo il «Sí»)
@@ -3186,6 +3231,8 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'armG') { LV.arm.g = el.getAttribute('data-k'); LV.arm.ps = []; jlPinta(true); }
   else if (a === 'armP') { var pp2 = el.getAttribute('data-k'), ix = LV.arm.ps.indexOf(pp2); if (ix >= 0) LV.arm.ps.splice(ix, 1); else LV.arm.ps.push(pp2); jlPinta(true); }
   else if (a === 'armSp') { ir(1); LV.arm = { g: null, ps: [], e: jlFranjaDef()[0], s: jlFranjaDef()[1] }; tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }   // [v0.6.76 · ①]
+  else if (a === 'ceT') { ceLeggi(); CE.aperta = !CE.aperta; jlPinta(true); }   // [v0.6.79 · #11]
+  else if (a === 'ceVai') { ceVai(); }
   else if (a === 'armFin') { LV.arm = null; LV.msg = ''; jlPinta(true); }
   else if (a === 'armOk') { tuArmar(); }
   else if (a === 'abr') { LV.abrir = true; LV.msg = ''; jlPinta(true); }
