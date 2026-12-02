@@ -1627,6 +1627,53 @@ function lsProyOn() { return DEMO || jlLevaLocali(SAL && SAL.miembro_proyectos_o
 var LS_ERR = { telefono_forma: 'Revisa el celular: en Chile son 9 números y empieza con 9.', uid_forma: 'No se pudo: toca «Hacerlo» otra vez.',
   consenso_forma: 'Eso no se puede retirar desde aquí.', pin_jl_invalido: 'Tu PIN no vale para el sistema ahora: entra de nuevo desde tu app.',
   pin_jl_requerido: 'Falta tu PIN: entra de nuevo desde tu app.', sesion_invalida: 'Tu sesión se cerró: entra de nuevo desde tu app.' };
+/* ═══ [02-dic · v0.6.80 · 🛎 SALA V35 · C2 di G2, la condizione ② di ⚖️: «la revoca dal vetro deve esistere prima della prima riga vera»] ═══
+   `POST /caja/<LOCAL>` (cjPost) `{verbo:'guia_revoca', pin_jl, uid_gesto, doc_tipo:'rut'|'pasaporte', doc_num}` · leva del bordo `guia_revoca_on`.
+   Esiti: `olvidada` · `no_existe` (ok:true, il bordo dà il mensaje) · `scartato` · `pg_no_responde` (non definitivo) · i no del PIN · `ruta_apagada`.
+   🔒 IL DOCUMENTO: vive solo nel campo e nella memoria del foglio (`GR.doc`) fino alla risposta, poi si svuota SEMPRE, qualunque sia l'esito. Mai
+   localStorage, mai console, mai nella chiave del gesto (`uid_gesto` è casuale). Il vetro non lo ripete nemmeno nella conferma. Un gesto irreversibile
+   ⇒ due tocchi: «Borrar a la guía del sistema» apre la conferma, «Sí, borrar» la manda. */
+var GR = { aperta: false, tipo: 'rut', doc: '', conf: false, uid: '', vuelo: false, msg: '' };
+var GR_ERR = { doc_tipo: 'Elige el tipo de documento.', doc_forma: 'Escribe el número del documento.', ruta_apagada: 'El borrado de guías está apagado.', pin_jl_invalido: 'Tu PIN no vale ahora: entra de nuevo.', pin_jl_requerido: 'Entra con tu PIN de JL.', uid_gesto_invalido: 'Vuelve a intentarlo.', uid_gesto_missing: 'Vuelve a intentarlo.' };
+function grOn() { return !DEMO && salLocale('guia_revoca_on'); }
+function grUid() { return 'gre-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+/* l'esito in parole. Pura. */
+function grEsito(j) {
+  if (j && j.ok === true && j.esito === 'olvidada') return '✓ Listo: se borraron sus datos.';
+  if (j && j.ok === true && j.esito === 'no_existe') return 'No hay ninguna guía con ese documento: no se borró nada.';
+  if (j && j.esito === 'scartato') return 'No se borró: ' + String(j.error || 'el sistema no lo aceptó') + '.';
+  var e = j && j.error;
+  if (/bloqueado/.test(String(e || ''))) return 'PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') + '.';
+  if (e === 'pg_no_responde') return j.mensaje || 'No pude borrar ahora: reintenta.';
+  return GR_ERR[e] || ('No se borró (' + String(e || 'error') + ').'); }
+function grLeggi() { var el = document.getElementById('grDoc'); if (el) GR.doc = el.value; }
+function cardGuiaBorra() {
+  if (!grOn() && !DEMO) return '';
+  var h = '<div class="vetro">' + locTitolo('grT', GR.aperta, '🗑 Borrar a una guía del sistema');
+  if (!GR.aperta) return h + '</div>';
+  h += '<p style="font-size:12px;color:var(--ink2);margin:4px 0 6px">Si una guía pide que borren sus datos. Se borra todo lo que el sistema guarda de ella, y no se puede recuperar.</p>';
+  h += '<div class="fila2">' + [['rut', 'RUT'], ['pasaporte', 'Pasaporte']].map(function (o) { return '<button class="azione' + (GR.tipo === o[0] ? ' oro sel' : '') + '" data-a="grTipo" data-k="' + o[0] + '"' + (GR.vuelo ? ' disabled' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>';
+  h += '<input id="grDoc" class="azione" style="text-align:left;margin-top:6px" type="text" maxlength="30" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="' + (GR.tipo === 'rut' ? 'RUT de la guía' : 'Número de pasaporte') + '" value="' + esc(GR.doc || '') + '"' + (GR.vuelo || GR.conf ? ' disabled' : '') + '>';
+  if (GR.msg) h += '<p style="color:' + (GR.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(GR.msg) + '</p>';
+  if (!GR.conf) return h + '<button class="azione" style="margin-top:8px" data-a="grPre"' + (GR.vuelo ? ' disabled' : '') + '>Borrar a la guía del sistema</button></div>';
+  return h + '<p style="color:var(--ink);font-weight:700;margin-top:8px">¿Seguro? Se borran sus datos y no se pueden recuperar.</p><div class="fila2"><button class="azione" data-a="grNo"' + (GR.vuelo ? ' disabled' : '') + '>No</button><button class="azione rojo" data-a="grSi"' + (GR.vuelo ? ' disabled' : '') + '>' + (GR.vuelo ? '…' : 'Sí, borrar') + '</button></div></div>';
+}
+function grPre() { grLeggi(); GR.msg = '';
+  if (!String(GR.doc || '').trim()) { GR.msg = GR.tipo === 'rut' ? 'Escribe el RUT de la guía.' : 'Escribe el número de pasaporte.'; jlPinta(true); return; }
+  if (!SES.pin) { GR.msg = 'Entra con tu PIN de JL.'; jlPinta(true); return; }
+  GR.conf = true; jlPinta(true); }
+async function grSi() {
+  if (GR.vuelo || !GR.conf) return;
+  var doc = String(GR.doc || '').trim(); if (!doc) { GR.conf = false; jlPinta(true); return; }
+  if (!GR.uid) GR.uid = grUid();
+  GR.vuelo = true; jlPinta(true);
+  var j = null; try { j = await cjPost({ verbo: 'guia_revoca', pin_jl: SES.pin, uid_gesto: GR.uid, doc_tipo: GR.tipo, doc_num: doc }); } catch (e) { j = null; }
+  doc = ''; GR.doc = ''; var el = document.getElementById('grDoc'); if (el) el.value = '';   // 🔒 il documento si svuota SEMPRE, qualunque sia l'esito
+  GR.vuelo = false; GR.conf = false;
+  if (!j) GR.msg = '⏳ No sé si se borró: escribe el documento y toca de nuevo; si ya se borró, el sistema lo dice.';   // il uid resta: il ritocco è lo stesso gesto
+  else { if (j.definitivo !== false) GR.uid = ''; GR.msg = grEsito(j); }
+  jlPinta(true);
+}
 function cardLista() {
   if (!lsHostOn()) return '';
   var ap = !!LOC.lista;
@@ -1681,7 +1728,7 @@ async function lsHacer() {
 }
 lsReset();
 /* v43 della demo: Local = Turno + 86. L'86, il gesto più frequente in servizio, in fondo vicino al pollice. */
-function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + cardElim() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
+function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + cardElim() + card86() + cardLista() + cardGuiaBorra(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
 /* ═══ [v0.3.0 · FASE 2 · LA CAJA MINIMA — solo vetro, ordine di Alberto mer 18 «fai programmare app JL appena possibile»] ═══
    Gli STESSI verbi e gli STESSI payload che `app_jl.html` v1.44.x manda oggi (`cajaPost1`, r.663-954), nessuna rotta nuova:
    `POST /caja/<local>?t=` text/plain · `estado` · `ritiro` CONTATO (`monto`, `esperado_ora`, `uid_gesto`, e `confirmo_sobre_esperado:1` dopo il «Sí»)
@@ -3259,6 +3306,11 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'armG') { LV.arm.g = el.getAttribute('data-k'); LV.arm.ps = []; jlPinta(true); }
   else if (a === 'armP') { var pp2 = el.getAttribute('data-k'), ix = LV.arm.ps.indexOf(pp2); if (ix >= 0) LV.arm.ps.splice(ix, 1); else LV.arm.ps.push(pp2); jlPinta(true); }
   else if (a === 'armSp') { ir(1); LV.arm = { g: null, ps: [], e: jlFranjaDef()[0], s: jlFranjaDef()[1] }; tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }   // [v0.6.76 · ①]
+  else if (a === 'grT') { grLeggi(); GR.aperta = !GR.aperta; if (!GR.aperta) { GR.doc = ''; GR.conf = false; } jlPinta(true); }   // [v0.6.80 · C2] chiusa ⇒ il documento si butta
+  else if (a === 'grTipo') { grLeggi(); GR.tipo = el.getAttribute('data-k') === 'pasaporte' ? 'pasaporte' : 'rut'; jlPinta(true); }
+  else if (a === 'grPre') { grPre(); }
+  else if (a === 'grNo') { GR.conf = false; jlPinta(true); }
+  else if (a === 'grSi') { grSi(); }
   else if (a === 'armFin') { LV.arm = null; LV.msg = ''; jlPinta(true); }
   else if (a === 'armOk') { tuArmar(); }
   else if (a === 'abr') { LV.abrir = true; LV.msg = ''; jlPinta(true); }
