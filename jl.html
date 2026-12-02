@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.74</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.76</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -216,7 +216,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.74'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.76'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1058,7 +1058,7 @@ function servicio() {
     return '<p class="vacio">' + (VISTA.err ? esc(VISTA.err) : 'Leyendo la sala…') + '</p>';
   }
   /* [v0.5.0] il riassunto sta nella testata (tiraSlot), le solicitudes nel campanello: qui solo i garzones, dal basso (il primo in fondo) */
-  var h = jlAyerHtml() + jlOcchiHtml(), pm = petMesas(), lista = '';   /* [v0.6.58] gli occhi della app_jl, in testa */
+  var h = cardSinPlazas() + jlAyerHtml() + jlOcchiHtml(), pm = petMesas(), lista = '';   // [v0.6.76 · ①] l'allarme prima di tutto   /* [v0.6.58] gli occhi della app_jl, in testa */
   if (PET.msg) h += '<div class="vetro' + (/^✓/.test(PET.msg) ? '' : ' alerta') + '"><p>' + esc(PET.msg) + '</p></div>';
   if (M.sinDueno.length) h += '<div class="vetro alerta"><h4>QR sin garzón</h4>' + M.sinDueno.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>AUT QR' + (q.min != null ? ' · ' + q.min + '′' : '') + '</small></span><span class="st">' + (q.tot ? pesos(q.tot) : '—') + '</span></div>'; }).join('') + '</div>';
   if (M.espSin && M.espSin.length) h += '<div class="vetro alerta"><h4>Sin garzón</h4>' + M.espSin.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>' + esc(JL_ESP_TXT[q.pr] ? JL_ESP_TXT[q.pr][0] : '') + '</small></span></div>'; }).join('') + '</div>';   // [v0.6.23.6]
@@ -1359,6 +1359,44 @@ function jlFranjaResta(e, sl, d) { var mm = function (t) { var x = /^(\d{2}):(\d
 function jlFranjaAvviso(E, d) { var r = jlFranjaResta(E && E.e, E && E.s, d); if (r == null || r > JL_FR_AVVISO_MIN) return '';
   var q = /^0[0-5]:/.test(String(E.s || '')) ? '' : ' ¿Es la de la noche?';   // [nit di 🍳] la sera che finisce dopo mezzanotte non si chiede se è la sera
   return '<p style="color:var(--urge);font-weight:700;margin:6px 0 0">' + (r <= 0 ? '⛔ Esta franja ya terminó (' + esc(E.s) + '): nadie la ve en la sala.' + q : '⚠️ Esta franja termina a las ' + esc(E.s) + ' (en ' + r + '′): después nadie la ve en la sala.' + q) + '</p>'; }
+/* ═══ [02-dic · v0.6.76 · 🛎 SALA V35 · i tre programmi di Alberto dopo la sera del 01-dic: «nessuno se n'è accorto per ~2 ore»] ═══
+   ① L'ALLARME: per ognuno dei due blocchi del giorno (il giorno, che parte alle 10:00 · la sera, che parte alle 18:30, gli inizi di FRANJAS), se il blocco
+      comincia entro JL_SP_PRIMA_MIN o è già in corso e NON c'è nessuna asignación di quel blocco ancora viva ⇒ la card rossa, in Servicio e in Local, col
+      bottone che apre «Armar». Sparisce alla prima asignación. Si guarda solo `TU.r` (il turno già letto ogni 30 s): nessuna lettura in più.
+   ③ LE PLAZAS PER FRANJA: `tuPlazas` dà una voce per ogni riga, di ogni franja del giorno; il «¿Quién?» le sommava (Anthony «SALON A, SALON A…»).
+      Ora le plazas sono uniche e divise per franja, e solo le franjas vive o future. Le finite non si dicono: non sono una plaza di adesso. */
+var JL_SP_PRIMA_MIN = 60;
+var JL_BLOCCHI = [{ n: 'día', ini: '10:00', fin: '18:30', da: 6 * 60, a: 15 * 60 }, { n: 'noche', ini: '18:30', fin: '03:00', da: 15 * 60, a: 30 * 60 }];   // da/a: l'inizio della franja sul giorno operativo
+function jlOpMin(t) { var x = /^(\d{2}):(\d{2})$/.exec(String(t || '')); if (!x) return null; var v = Number(x[1]) * 60 + Number(x[2]); return v < 6 * 60 ? v + 1440 : v; }
+/* il blocco a cui appartiene una franja (dal suo inizio) */
+function jlBlocco(f) { var e = jlOpMin(String(f || '').split('-')[0]); if (e == null) return null; return JL_BLOCCHI.filter(function (b) { return e >= b.da && e < b.a; })[0] || null; }
+/* i blocchi che oggi dovrebbero avere gente e non ne hanno. Pura su (asignaciones, adesso). */
+function jlSinPlazas(as, d) {
+  var n = jlOpMin(String(jlMinSantiago(d) / 60 | 0).padStart(2, '0') + ':' + String(jlMinSantiago(d) % 60).padStart(2, '0')), out = [];
+  JL_BLOCCHI.forEach(function (b) {
+    var ini = jlOpMin(b.ini), fin = jlOpMin(b.fin); if (fin <= ini) fin += 1440;
+    if (!(n >= ini - JL_SP_PRIMA_MIN && n < fin)) return;   // fuori dalla finestra di questo blocco
+    var ok = (as || []).some(function (a) { if (!a || !a.mesero) return false; var bb = jlBlocco(a.franja); if (!bb || bb.n !== b.n) return false;
+      var p = String(a.franja || '').split('-'), r = jlFranjaResta(p[0], p[1], d); return r != null && r > 0; });
+    if (!ok) out.push({ n: b.n, f: b.ini + '–' + b.fin, ya: n >= ini, min: Math.max(0, ini - n) });
+  });
+  return out;
+}
+function cardSinPlazas() {
+  if (!TU.r || TU.r.sin_turno || !Array.isArray(TU.r.asignaciones) || !(TU.r.plazas || []).length) return '';
+  return jlSinPlazas(TU.r.asignaciones).map(function (x) {
+    return '<div class="vetro alerta"><h4>No has asignado las plazas de la ' + esc(x.n) + ' (' + esc(x.f) + ')</h4><p>' +
+      (x.ya ? 'Ya empezó: los garzones no ven sus mesas hasta que las asignes.' : 'Empieza en ' + x.min + '′: si no las asignas, los garzones no verán sus mesas.') +
+      '</p><button class="azione oro" data-a="armSp">Asignar ahora</button></div>'; }).join('');
+}
+/* le plazas di una persona, uniche, per franja viva o futura: «SALON A, SALON B · 18:30–03:00» */
+function jlPlazasDi(pls, nome, d) {
+  var per = {}, ord = [];
+  pls.forEach(function (x) { x.chi.forEach(function (c) { if (String(c.n).toLowerCase() !== String(nome).toLowerCase()) return;
+    var p = String(c.f || '').split('-'), r = jlFranjaResta(p[0], p[1], d); if (r != null && r <= 0) return;
+    if (!per[c.f]) { per[c.f] = []; ord.push(c.f); } if (per[c.f].indexOf(x.p) < 0) per[c.f].push(x.p); }); });
+  return ord.map(function (f) { return per[f].join(', ') + (f ? ' · ' + f.replace('-', '–') : ''); }).join(' · ');
+}
 var HORAS = (function () { var o = []; for (var i = 0; i <= 44; i++) { var t = (6 * 60 + i * 30) % 1440; o.push(String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0')); } return o; })();
 var ENT_FIN = 36;
 function horasHTML(E) {
@@ -1376,19 +1414,19 @@ function lvMsg() { return LV.msg ? '<p style="color:' + (LV.msg.indexOf('✓') =
 function staffAviso() { return STAFF.list ? '' : '<p style="font-size:11.5px;color:var(--oro);margin-top:6px">' + (STAFF.err ? '⚠️ No pude traer la lista de garzones (' + esc(STAFF.err) + '): reintento solo.' : 'Cargando la lista de garzones…') + '</p>'; }
 function armarCard() {
   var A = LV.arm, pls = tuPlazas(), sin = pls.filter(function (x) { return !x.chi.length; }).length;
-  var con = {}; pls.forEach(function (x) { x.chi.forEach(function (c) { (con[c.n.toLowerCase()] = con[c.n.toLowerCase()] || []).push(x.p); }); });
+  /* [v0.6.76 · ③] le plazas uniche e per franja viva (prima: una voce per riga di ogni franja ⇒ «SALON A, SALON A»). */
   var h = '<div class="vetro"><h4>Armar el turno <span class="pill ' + (sin ? 'bad' : 'ok') + '">' + (pls.length - sin) + ' de ' + pls.length + ' plazas</span></h4>' + lvMsg() + staffAviso();
   h += '<p style="margin-bottom:2px"><b style="color:var(--ink)">1 · ¿Quién?</b></p><div class="fila2" style="flex-wrap:wrap">' + (STAFF.list || []).map(function (s) {
-    var sue = con[s.nombre.toLowerCase()] || [], on = A.g === s.nombre;
+    var sue = jlPlazasDi(pls, s.nombre), on = A.g === s.nombre;
     return '<button class="azione' + (on ? ' oro' : '') + '" style="flex:1 0 30%;margin-top:6px;padding:8px 4px" data-a="armG" data-k="' + esc(s.nombre) + '">' + esc(s.nombre) +
-      '<small style="display:block;font-size:10.5px;font-weight:500;' + (sue.length ? 'color:' + (on ? 'inherit' : 'var(--ok)') : 'opacity:.6') + '">' + (sue.length ? '✓ ' + esc(sue.join(', ')) : 'sin plaza') + '</small></button>'; }).join('') + '</div>';
+      '<small style="display:block;font-size:10.5px;font-weight:500;' + (sue.length ? 'color:' + (on ? 'inherit' : 'var(--ok)') : 'opacity:.6') + '">' + (sue.length ? '✓ ' + esc(sue) : 'sin plaza') + '</small></button>'; }).join('') + '</div>';
   if (A.g) {
     h += '<p style="margin:10px 0 2px"><b style="color:var(--ink)">2 · ¿Qué plazas tiene ' + esc(A.g) + '?</b> <span style="font-size:11px">una o más</span></p><div class="fila2" style="flex-wrap:wrap">' +
-      pls.map(function (x) { var on = A.ps.indexOf(x.p) >= 0, ya = x.chi.map(function (c) { return c.n; }).filter(function (n) { return n !== A.g; });
+      pls.map(function (x) { var on = A.ps.indexOf(x.p) >= 0, ya = x.chi.filter(function (c) { var p = String(c.f || '').split('-'), r = jlFranjaResta(p[0], p[1]); return !(r != null && r <= 0); }).map(function (c) { return c.n; }).filter(function (n, i, z) { return n !== A.g && z.indexOf(n) === i; });   // [v0.6.76] solo le franjas vive, senza ripetere
         return '<button class="azione' + (on ? ' oro' : '') + '" style="flex:1 0 45%;margin-top:6px;padding:8px 4px" data-a="armP" data-k="' + esc(x.p) + '">' + (on ? '✓ ' : '') + esc(x.p) +
           '<small style="display:block;font-size:10.5px;font-weight:500;opacity:.8">' + (ya.length ? 'con ' + esc(ya.join(', ')) : 'libre') + '</small></button>'; }).join('') + '</div>';
     h += '<p style="margin:10px 0 0"><b style="color:var(--ink)">3 · Horario</b></p>' + horasHTML(A);
-    h += '<div class="fila2"><button class="azione" data-a="armFin">Listo</button><button class="azione oro" data-a="armOk"' + (A.ps.length && !LV.vuelo ? '' : ' disabled') + '>' + (LV.vuelo ? '…' : 'Guardar y seguir') + '</button></div>';
+    h += '<div class="fila2"><button class="azione" data-a="armFin">Listo</button><button class="azione oro" data-a="armOk"' + (A.ps.length && !LV.vuelo ? '' : ' disabled') + '>' + (LV.vuelo ? '…' : 'Guardar y seguir') + '</button></div>' + (!A.ps.length ? '<p style="font-size:12px;color:var(--oro);margin-top:4px">Para guardar, toca al menos una plaza en el paso 2.</p>' : '');   // [v0.6.76] il 01-dic Alberto: «non si accende»
   } else h += '<button class="azione" data-a="armFin">Listo</button>';
   return h + '<p style="font-size:11px;color:var(--ink3);margin-top:6px">Queda firmado a tu nombre. Para corregir: toca la plaza en la lista.</p></div>';
 }
@@ -1596,7 +1634,7 @@ async function lsHacer() {
 }
 lsReset();
 /* v43 della demo: Local = Turno + 86. L'86, il gesto più frequente in servizio, in fondo vicino al pollice. */
-function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : turnoCard() + cardPuerta() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
+function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + card86() + cardLista(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
 /* ═══ [v0.3.0 · FASE 2 · LA CAJA MINIMA — solo vetro, ordine di Alberto mer 18 «fai programmare app JL appena possibile»] ═══
    Gli STESSI verbi e gli STESSI payload che `app_jl.html` v1.44.x manda oggi (`cajaPost1`, r.663-954), nessuna rotta nuova:
    `POST /caja/<local>?t=` text/plain · `estado` · `ritiro` CONTATO (`monto`, `esperado_ora`, `uid_gesto`, e `confirmo_sobre_esperado:1` dopo il «Sí»)
@@ -3143,6 +3181,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }
   else if (a === 'armG') { LV.arm.g = el.getAttribute('data-k'); LV.arm.ps = []; jlPinta(true); }
   else if (a === 'armP') { var pp2 = el.getAttribute('data-k'), ix = LV.arm.ps.indexOf(pp2); if (ix >= 0) LV.arm.ps.splice(ix, 1); else LV.arm.ps.push(pp2); jlPinta(true); }
+  else if (a === 'armSp') { ir(1); LV.arm = { g: null, ps: [], e: jlFranjaDef()[0], s: jlFranjaDef()[1] }; tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }   // [v0.6.76 · ①]
   else if (a === 'armFin') { LV.arm = null; LV.msg = ''; jlPinta(true); }
   else if (a === 'armOk') { tuArmar(); }
   else if (a === 'abr') { LV.abrir = true; LV.msg = ''; jlPinta(true); }
