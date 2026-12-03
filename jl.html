@@ -1418,10 +1418,24 @@ function tuArmar() {
   if (!gs.length) { tuArmarSig(); return; }
   tuCatena(gs, g0 + ' · ' + A.ps.join(', ') + ' · ' + f.replace('-', '–')).then(function () { if (/^✓/.test(LV.msg)) { tuArmarSig(); jlPinta(true); } });
 }
-function tuArmarSig() {   // il prossimo: il primo garzón ancora senza plaza (v46)
-  var con = {}; tuPlazas().forEach(function (x) { x.chi.forEach(function (c) { con[c.n.toLowerCase()] = 1; }); });
-  var sig = (STAFF.list || []).map(function (s) { return s.nombre; }).filter(function (n) { return !con[n.toLowerCase()]; })[0] || null;
-  LV.arm = { g: sig, ps: [], e: LV.arm ? LV.arm.e : jlFranjaDef()[0], s: LV.arm ? LV.arm.s : jlFranjaDef()[1] };   // [v0.6.74] il default segue l'ora
+/* [03-dic · jl v0.6.87 · Alberto 18:13 «parte selezionato AAG… la partenza dovrebbe essere senza assegnazione alcuna»] Armar parte VUOTO:
+   nessun garzón scelto finché il JL non ne tocca uno, anche dopo «Guardar y seguir». Prima (v46) si sceglieva da solo il primo senza plaza,
+   in ordine alfabetico, e il 03-dic AAG ha preso tutte le plazas per errore. */
+function tuArmarSig() {
+  LV.arm = { g: null, ps: [], e: LV.arm ? LV.arm.e : jlFranjaDef()[0], s: LV.arm ? LV.arm.s : jlFranjaDef()[1] };   // [v0.6.74] il default segue l'ora
+}
+/* [03-dic · jl v0.6.87 · Alberto 18:13 «non esiste la possibilità di togliere le plazas a un garzón assegnato per errore»] «Quitar todas sus plazas»:
+   un gesto solo con conferma. Le franjas dove ha già marcato l'entrata NON si toccano (tuQuitar fa lo stesso) e si dicono. */
+function tuQuitarTutte(nombre) {
+  var p = staffPor(nombre); if (!p) { LV.msg = '✋ No encuentro a ' + nombre + ' en la lista del local.'; LV.armQ = null; jlPinta(true); return; }
+  var gs = [], entro = [];
+  tuPlazas().forEach(function (x) { x.chi.forEach(function (c) { if (c.n.toLowerCase() !== String(nombre).toLowerCase()) return;
+    if (tuEntro(x.p, c.f, nombre)) { entro.push(x.p); return; }
+    gs.push({ accion: 'quitar', plaza: x.p, franja: c.f, persona_id: p.persona_id, motivo: 'quitar todas sus plazas (JL)' }); }); });
+  LV.armQ = null;
+  if (!gs.length) { LV.msg = entro.length ? '✋ ' + nombre + ' ya marcó su entrada en ' + entro.join(', ') + ': no se cambió nada.' : '✓ ' + nombre + ' no tiene plazas.'; jlPinta(true); return; }
+  return tuCatena(gs, nombre + ' sale de ' + gs.length + (gs.length === 1 ? ' plaza' : ' plazas') + (entro.length ? ' · queda en ' + entro.join(', ') + ' (ya marcó su entrada)' : ''))
+    .then(function () { if (LV.arm) LV.arm.ps = []; jlPinta(true); });
 }
 async function tuAbrir() {
   if (LV.vuelo) return; LV.vuelo = true; LV.msg = ''; jlPinta(true);
@@ -1530,6 +1544,10 @@ function armarCard() {
     return '<button class="azione' + (on ? ' oro' : '') + '" style="flex:1 0 30%;margin-top:6px;padding:8px 4px" data-a="armG" data-k="' + esc(s.nombre) + '">' + esc(s.nombre) +
       '<small style="display:block;font-size:10.5px;font-weight:500;' + (sue.length ? 'color:' + (on ? 'inherit' : 'var(--ok)') : 'opacity:.6') + '">' + (sue.length ? '✓ ' + esc(sue) : 'sin plaza') + '</small></button>'; }).join('') + '</div>';
   if (A.g) {
+    var _sue = []; pls.forEach(function (x) { if (x.chi.some(function (c) { return c.n.toLowerCase() === A.g.toLowerCase(); })) _sue.push(x.p); });   // [v0.6.87] le sue plazas, tutte le franjas
+    if (_sue.length) h += LV.armQ === A.g
+      ? '<div class="fila2" style="margin-top:8px"><button class="azione" data-a="armQno">No</button><button class="azione" style="color:var(--urge)" data-a="armQsi">Sí, quitar ' + esc(A.g) + ' de ' + _sue.length + (_sue.length === 1 ? ' plaza' : ' plazas') + '</button></div>'
+      : '<button class="azione" style="margin-top:8px;width:100%" data-a="armQ"' + (LV.vuelo ? ' disabled' : '') + '>Quitar a ' + esc(A.g) + ' de sus ' + _sue.length + (_sue.length === 1 ? ' plaza' : ' plazas') + '</button>';
     h += '<p style="margin:10px 0 2px"><b style="color:var(--ink)">2 · ¿Qué plazas tiene ' + esc(A.g) + '?</b> <span style="font-size:11px">una o más</span></p><div class="fila2" style="flex-wrap:wrap">' +
       pls.map(function (x) { var on = A.ps.indexOf(x.p) >= 0, ya = x.chi.filter(function (c) { var p = String(c.f || '').split('-'), r = jlFranjaResta(p[0], p[1]); return !(r != null && r <= 0); }).map(function (c) { return c.n; }).filter(function (n, i, z) { return n !== A.g && z.indexOf(n) === i; });   // [v0.6.76] solo le franjas vive, senza ripetere
         return '<button class="azione' + (on ? ' oro' : '') + '" style="flex:1 0 45%;margin-top:6px;padding:8px 4px" data-a="armP" data-k="' + esc(x.p) + '">' + (on ? '✓ ' : '') + esc(x.p) +
@@ -3493,7 +3511,10 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'lvFr') { var E = LV.arm || LV.ed; if (E) { var fr = el.getAttribute('data-k').split('-'); E.e = fr[0]; E.s = fr[1]; jlPinta(true); } }
   else if (a === 'arm') { LV.arm = { g: null, ps: [], e: jlFranjaDef()[0], s: jlFranjaDef()[1] };   // [v0.6.74]
   tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }
-  else if (a === 'armG') { LV.arm.g = el.getAttribute('data-k'); LV.arm.ps = []; jlPinta(true); }
+  else if (a === 'armG') { LV.arm.g = el.getAttribute('data-k'); LV.arm.ps = []; LV.armQ = null; jlPinta(true); }
+  else if (a === 'armQ') { if (LV.arm && LV.arm.g) { LV.armQ = LV.arm.g; jlPinta(true); } }   // [v0.6.87] Quitar todas sus plazas: prima la conferma
+  else if (a === 'armQno') { LV.armQ = null; jlPinta(true); }
+  else if (a === 'armQsi') { if (LV.arm && LV.arm.g && LV.armQ === LV.arm.g) tuQuitarTutte(LV.arm.g); }
   else if (a === 'armP') { var pp2 = el.getAttribute('data-k'), ix = LV.arm.ps.indexOf(pp2); if (ix >= 0) LV.arm.ps.splice(ix, 1); else LV.arm.ps.push(pp2); jlPinta(true); }
   else if (a === 'armSp') { ir(1); LV.arm = { g: null, ps: [], e: jlFranjaDef()[0], s: jlFranjaDef()[1] }; tuArmarSig(); LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }   // [v0.6.76 · ①]
   else if (a === 'grT') { grLeggi(); GR.aperta = !GR.aperta; if (!GR.aperta) { GR.doc = ''; GR.conf = false; } jlPinta(true); }   // [v0.6.80 · C2] chiusa ⇒ il documento si butta
