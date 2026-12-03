@@ -34,6 +34,8 @@
   .top{display:flex;align-items:center;gap:8px;padding:12px 14px 4px;font-size:12px;color:var(--ink3);flex:0 0 auto}
   .top .yo{display:flex;align-items:center;gap:8px;min-width:0}
   .top .yo b{color:var(--ink);font-weight:650;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top .yo .salir{flex:0 0 auto;font-size:11px;font-weight:650;color:var(--ink2);padding:4px 9px;border-radius:8px;border:1px solid var(--filo);background:var(--vetro2)}   /* [#78] */
+  .top .yo .salir[hidden]{display:none}
   .top .yo em{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--oro);padding:3px 8px;border-radius:8px;background:rgba(224,169,74,.14);border:1px solid rgba(224,169,74,.3)}
   .top .ver{margin-left:auto;font-size:10px;color:var(--ink3)}
   .edad{margin:0 14px 4px;font-size:10.5px;color:var(--ink3);flex:0 0 auto}
@@ -196,10 +198,10 @@
 <div class="app">
   <div class="top">
     <div class="backslot" id="backSlot"></div>
-    <div class="yo"><b id="yo">—</b><em>JL</em></div>
+    <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.83</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.84</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -453,7 +455,8 @@ function jlNomeDi(raw, sigla) { var s = String(raw || ''), i = s.indexOf('|'); i
 var SES = (function () {
   var pin = '', user = '', codigo = '', nombre = '';
   try { pin = sessionStorage.getItem('jl_pin') || ''; user = sessionStorage.getItem('jl_user') || ''; codigo = sessionStorage.getItem('jl_codigo') || ''; nombre = sessionStorage.getItem('jl_nombre') || ''; } catch (e) {}   // [v0.6.15] grezzo: «sigla|nome», si legge sotto
-  if (!codigo) {
+  var fuera = ''; try { fuera = sessionStorage.getItem('jl_fuera') || ''; } catch (e) {}   // [#78] dopo «Salir» o una sessione scaduta: il codigo e la sigla di app_jl non tornano
+  if (!codigo && !fuera) {
     try {
       var c = JSON.parse(localStorage.getItem('jl_cache_' + CFG.LOCAL) || 'null');
       /* un codigo di ieri non si filtra qui: il bordo risponde `codigo_invalid` e il vetro manda il JL alla sua app, che legge il turno nuovo */
@@ -581,6 +584,7 @@ async function jlEntra(pin) {
   if (j && j.ok === true && j.quien) {
     SES.pin = pin; SES.user = String(j.quien); SES.nombre = j.nombre ? String(j.nombre).trim().slice(0, 60) : '';   // [v0.6.14] il nome solo a vista
     try { sessionStorage.setItem('jl_pin', SES.pin); sessionStorage.setItem('jl_user', SES.user); if (SES.nombre) sessionStorage.setItem('jl_nombre', SES.user + '|' + SES.nombre); else sessionStorage.removeItem('jl_nombre'); } catch (e) {}   // [v0.6.15] legato alla sigla
+    jlSesNace();   // [#78] l'ora del PIN e del tocco: da qui conta la scadenza
     document.getElementById('yo').textContent = jlYo(); VISTA.err = ''; jlLeggi(); return;
   }
   if (j && j.ok === false && j.error === 'token_invalid') ENTRA.err = 'Esta app no está autorizada en el sistema (no es tu PIN): avisa a Alberto';   // [v0.2.1 · 🟡 ⓑ di 💵]
@@ -589,6 +593,54 @@ async function jlEntra(pin) {
   else ENTRA.err = 'Sin conexión con el bordo: prueba de nuevo';
   jlPinta();
 }
+/* ═══ [03-dic · #78 ① ② · 🛎 SALA V35 · Alberto 02-dic 20:39 «come esce il JL dalla sua app?», 20:45 «30 minuti»] IL JL ESCE DALLA SUA APP ═══
+   ① «Salir» in testa, sempre visibile con un PIN dentro: toglie `jl_pin` · `jl_user` · `jl_codigo` · `jl_nombre` (e l'ora del PIN) da questa scheda,
+     segna `jl_fuera` perché la sigla e il codigo di app_jl (`jl_cache_<LOCAL>`) non rientrino da soli, e ricarica: niente resta in memoria
+     (un ritiro a metà, un monto scritto). Le altre schede di jl.html sullo stesso telefono lo sentono (`storage` su `jl_salida`) ed escono anche loro.
+     Senza leva: è un'uscita, non toglie niente a nessuno.
+   ② LA SCADENZA, dietro la leva del bordo `jl_ses_scade_on` (/salud `flags`, elenco di locali, assente o "" = spenta = come ieri):
+     · il giorno operativo del PIN (taglio 06:00, America/Santiago) non è quello di adesso ⇒ fuori;
+     · 30 minuti senza tocchi (JL_SES_IDLE_MIN) ⇒ fuori.
+     Si controlla a ogni tocco (PRIMA che il tocco agisca: un tocco su una sessione scaduta non arriva al bottone), quando l'app torna visibile, e ogni minuto.
+     Una sessione nata prima di questa versione (senza l'ora del PIN) prende l'ora di adesso alla prima lettura con la leva accesa: non si caccia
+     nessuno al deploy, scade alle 06:00 o dopo 30′ fermi.
+   ⚠️ NON è il ③ (il PIN a ogni gesto di denaro): il PIN resta in `sessionStorage` finché la sessione vive. Quello è di ⚙️ (token di sessione).
+   ⚠️ La sala `sala_nueva.html?jl=1` nella STESSA scheda perde la sessione con «Salir»; la sua scadenza è un pezzo suo, non in questo ramo. */
+var JL_SES_IDLE_MIN = 30, JL_SES_TOCCO_MS = 15000, _jlSesTocco = 0;
+function jlSesGet(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function jlSesSet(k, v) { try { sessionStorage.setItem(k, String(v)); } catch (e) {} }
+function jlDiaOp(t) { try { return new Date(t - 6 * 3600000).toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }); } catch (e) { return ''; } }
+function jlSesNace() { var n = Date.now(); jlSesSet('jl_pin_ts', n); jlSesSet('jl_tocco_ts', n); _jlSesTocco = n; try { sessionStorage.removeItem('jl_fuera'); } catch (e) {} }
+function jlSesLeva() { return !DEMO && SAL_LETTO && salLocale('jl_ses_scade_on'); }
+/* il motivo per cui la sessione è finita, o '' se vale. `ora` si passa per il banco. */
+function jlSesScaduta(ora) {
+  if (!SES.pin || !jlSesLeva()) return '';
+  ora = ora || Date.now();
+  var p = +jlSesGet('jl_pin_ts') || 0, t = +jlSesGet('jl_tocco_ts') || 0;
+  if (!p) { jlSesSet('jl_pin_ts', ora); p = ora; }   // sessione di prima della leva: conta da adesso
+  if (!t) { jlSesSet('jl_tocco_ts', ora); t = ora; }
+  if (jlDiaOp(p) !== jlDiaOp(ora)) return 'dia';
+  if (ora - t > JL_SES_IDLE_MIN * 60000) return 'quieto';
+  return '';
+}
+function jlSalir(perche) {
+  try { ['jl_pin', 'jl_user', 'jl_codigo', 'jl_nombre', 'jl_pin_ts', 'jl_tocco_ts'].forEach(function (k) { sessionStorage.removeItem(k); }); sessionStorage.setItem('jl_fuera', perche || 'salir'); } catch (e) {}
+  if (perche === 'salir') { try { localStorage.setItem('jl_salida', String(Date.now())); } catch (e) {} }   // le altre schede del telefono
+  SES.pin = ''; SES.user = ''; SES.codigo = ''; SES.nombre = '';
+  try { location.replace(location.pathname + location.search); } catch (e) { location.reload(); }
+}
+function jlSesGuarda(e) {
+  var m = jlSesScaduta();
+  if (m) { if (e && e.type !== 'visibilitychange') { try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (x) {} } jlSalir(m); return true; }
+  if (e && (e.type === 'pointerdown' || e.type === 'keydown') && SES.pin) { var n = Date.now(); if (n - _jlSesTocco > JL_SES_TOCCO_MS) { _jlSesTocco = n; jlSesSet('jl_tocco_ts', n); } }
+  return false;
+}
+['pointerdown', 'keydown'].forEach(function (ev) { window.addEventListener(ev, jlSesGuarda, true); });   // window, in cattura: prima di ogni altro ascoltatore
+document.addEventListener('visibilitychange', function (e) { if (document.visibilityState === 'visible') jlSesGuarda(e); });
+setInterval(function () { jlSesGuarda(null); }, 60000);
+window.addEventListener('storage', function (e) { if (e.key === 'jl_salida' && e.newValue && SES.pin) jlSalir('otra'); });
+function jlFueraMsg() { var f = jlSesGet('jl_fuera'); return f === 'dia' ? 'Tu sesión terminó con el día: entra de nuevo con tu PIN.' : f === 'quieto' ? 'Tu sesión se cerró después de ' + JL_SES_IDLE_MIN + ' minutos sin uso: entra de nuevo con tu PIN.' : f === 'otra' ? 'Saliste desde otra pestaña: entra de nuevo con tu PIN.' : ''; }
+function jlSalirPinta() { var b = document.getElementById('salirB'); if (b) b.hidden = !(SES.pin && !DEMO); }
 function pinHtml() {
   /* [v0.4.2] il form solo a leva accesa e confermata: altrimenti la strada che funziona */
   if (ENTRA.gate !== true && jlTurnoBordo()) return '<div class="vetro alerta"><h4>La entrada con PIN no está activa</h4><p>Avisa a Alberto: aquí se entra con tu PIN de JL.</p></div>';   // [v0.6.23.2]
@@ -596,7 +648,7 @@ function pinHtml() {
   if (ENTRA.gate !== true) return '<div class="vetro lume"><h4>Entra desde tu app de siempre</h4>' +
     '<p>Abre tu app de JL, entra con tu PIN y espera que lea el turno. Después vuelve aquí en la misma pestaña.</p>' +
     '<a class="azione oro" href="' + esc(jlAppUrl()) + '">Ir a mi app</a></div>';
-  return '<div class="vetro lume pin"><h4>Entra con tu PIN de JL</h4><p>El mismo PIN de tu app.</p>' +
+  return '<div class="vetro lume pin"><h4>Entra con tu PIN de JL</h4><p>' + esc(jlFueraMsg() || 'El mismo PIN de tu app.') + '</p>' +   // [#78] perché si è fuori
     '<input id="jlPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••">' +
     '<div class="err">' + esc(ENTRA.err) + '</div>' +
     '<button class="azione oro" data-a="entra"' + (ENTRA.vuelo ? ' disabled' : '') + '>' + (ENTRA.vuelo ? 'Revisando…' : 'Entrar') + '</button>' +
@@ -3073,7 +3125,7 @@ function jlPinta(forza) {
   b.innerHTML = puEntroHtml() + puBanda() + ((t0 && VISTA.aperta) ? detalle(VISTA.aperta.g, VISTA.aperta.m) : (t0 && PET.aperta) ? petDettaglio() : (t0 && VISTA.plz) ? plazasVista(VISTA.plz) : (t0 && VISTA.sol) ? petLista() : VIS[VISTA.tab]());   // [v0.6.27 · P3] la fascia della porta dopo il tocco
   b.classList.toggle('su', !!(t0 && VISTA.filtro && !VISTA.aperta && !PET.aperta && !VISTA.plz && !VISTA.sol));   // [v0.6.24 · 🎨] col filtro la lista in alto
   b.scrollTop = y;
-  updateDock(); jlPallini(); juBarPinta();   // [v0.6.22]
+  updateDock(); jlPallini(); juBarPinta(); jlSalirPinta();   // [v0.6.22] · [#78]
 }
 function ir(i) {
   VISTA.tab = i; VISTA.aperta = null; VISTA.sol = false; VISTA.plz = null; PET.aperta = null;
