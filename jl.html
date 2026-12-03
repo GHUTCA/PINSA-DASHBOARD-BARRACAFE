@@ -199,7 +199,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.83</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.85</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -2162,7 +2162,85 @@ function caja() {
   if (cjEnRetiro() && cjListaRet().length) return h + cjRetiro(st);
   if (CJ.fin && !cjListaRet().length) CJ.fin = false;
   var sob = cjSobre(st);
-  return h + (sob ? cjEsitiLista() + sob : cjCierres()) + ciCard(st) + cpCard();   // [v0.6.32] le cuentas dei giorni passati · [v0.6.41] J2
+  return h + (sob ? cjEsitiLista() + sob : cjCierres()) + ciCard(st) + cpCard() + dvCard();   // [v0.6.32] le cuentas dei giorni passati · [v0.6.41] J2 · [#13] il rimborso
+}
+/* ═══ [03-dic · jl v0.6.85 · 🛎 SALA V35 · D-629 / #13 «basta il JL col suo PIN»] IL RIMBORSO IN CONTANTI SU UN CONTO PAGATO DI PIÙ ═══
+   Il contratto è il ramo di ⚙️ `arq-devolucion-efectivo-su-1e55db9` @ `db457fe` (src/devolucion_efectivo.js · index.js `_devolucionEfectivo` /
+   `_devolucionesPendientes`), leva del bordo DEVOLUCION_EFECTIVO_ON letta da /salud `devolucion_efectivo_on` (spenta ⇒ la card non c'è; e se il bordo
+   risponde `apagado`, nemmeno).
+   · L'ELENCO: `POST /caja {verbo:'devoluciones_pendientes', pin_jl}` ⇒ { ok, desde, cuentas:[{conto_id, mesa, dia, consumo, pagato, monto}] } (ultimi 7 giorni).
+   · IL GESTO: `POST /caja {verbo:'devolucion_efectivo', pin_jl, uid_gesto, conto_id, entregado_por, motivo, visto?}`. Prima SENZA `visto`: il bordo risponde
+     `confirma` col monto CALCOLATO DA LUI e l'`en_mano` di chi paga (niente si scrive). Il JL legge «Devolver $X en efectivo» e tocca «Sí»: lo stesso corpo
+     con `visto` = quel monto. Il monto non lo scrive mai il vetro. `monto_cambiato` ⇒ si mostra la cifra nuova e si conferma di nuovo.
+   · 🔐 IL PIN SI BATTE DENTRO IL GESTO (#78 ③ di ⚙️, «IL DENARO VUOLE IL PIN BATTUTO»): il campo è nella card, non si usa `SES.pin` e non si salva da
+     nessuna parte; vive in memoria fra «Revisar» e «Sí» e si cancella a ogni uscita (Volver, esito, errore di PIN). Così, quando ⚙️ accende
+     JL_PIN_FRESCO_ON, qui non c'è niente da rifare. L'elenco (sola lettura) usa ancora il PIN della sessione: sarà il gettone del #78 ③.
+   · CHI ENTREGA: chi ha contante in mano adesso (`meseros` con `en_mano` > 0 della lettura `estado` della caja), con la sua cifra. Il bordo ricontrolla
+     (`excede_en_mano`) e blocca se la caja non risponde.
+   · `uid_gesto`: uno per conto, coniato all'apertura e ritentato uguale; dopo un ok il conto sparisce da questo telefono e la chiave resta. */
+var DV = { ts: 0, volo: false, r: null, err: '', sel: null, ent: '', mot: '', pin: '', conf: null, uid: {}, msg: '', invio: false, hechos: {}, apagado: false };
+var DV_ERR = { nada_que_devolver: 'Esa cuenta ya no tiene nada que devolver.', ya_devuelto: 'Esa cuenta ya tiene una devolución en efectivo.', en_curso: 'Ya se está guardando: espera un momento.',
+  caja_no_responde: 'No pude leer la caja: no se devuelve nada hasta que responda.', pg_no_responde: 'No pude leer las cuentas: inténtalo de nuevo.', conto_de_otro_local: 'Esa cuenta es de otro local.',
+  mesa_de_prueba: 'Es una mesa de prueba: no se devuelve efectivo.', motivo_corto: 'Escribe el motivo (al menos 8 letras).', entregado_por_missing: '¿Quién entrega el efectivo? Elige a la persona.',
+  uid_invalido: 'Falta el código del gesto: vuelve a abrir la cuenta.', pin_jl_invalido: 'PIN incorrecto.', pin_jl_requerido: 'Escribe tu PIN.', sin_conexion: 'Sin conexión: inténtalo de nuevo.' };
+function dvOn() { return !DEMO && !DV.apagado && salLocale('devolucion_efectivo_on'); }
+function dvUid() { return 'dv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+function dvMsgDi(j, e) { return (j && j.mensaje) || DV_ERR[e] || (/^pin_jl_bloqueado/.test(String(e)) ? 'PIN bloqueado' + (j && +j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') : String(e || 'sin_respuesta')); }
+async function dvCarga() {
+  if (DV.volo || !SES.pin) return; DV.volo = true;
+  try { var r = await cjPost({ verbo: 'devoluciones_pendientes', pin_jl: SES.pin });
+    if (r && r.ok && Array.isArray(r.cuentas)) { DV.r = r; DV.err = ''; } else if (r && r.error === 'apagado') DV.apagado = true; else DV.err = (r && r.error) || 'pg_no_responde'; }
+  catch (e) { DV.err = 'pg_no_responde'; }
+  DV.volo = false; DV.ts = Date.now(); jlPinta(true);
+}
+function dvConEfectivo() { return ((CJ.st && CJ.st.meseros) || []).filter(function (m) { return (+m.en_mano || 0) > 0; }); }
+function dvCard() {
+  if (!dvOn()) return '';
+  if (!DV.volo && Date.now() - DV.ts > 60000) setTimeout(dvCarga, 0);
+  var h = '<div class="vetro"><h4>Devolver en efectivo</h4>' + (DV.msg ? '<p' + (/^✓/.test(DV.msg) ? '' : ' style="color:var(--urge)"') + '>' + esc(DV.msg) + '</p>' : '');
+  if (!DV.r) return h + '<p class="vacio">' + (DV.err ? '⚠️ ' + esc(DV_ERR[DV.err] || DV.err) : 'Cargando…') + '</p></div>';
+  var cs = (DV.r.cuentas || []).filter(function (c) { return c && c.conto_id && !DV.hechos[String(c.conto_id)]; });
+  if (!cs.length) return h + '<p class="vacio">No hay cuentas pagadas de más.</p></div>';
+  cs.forEach(function (c) { var id = String(c.conto_id), sel = DV.sel === id;
+    h += '<div style="border-top:1px solid var(--filo);margin-top:8px;padding-top:6px"><div class="riga" style="border:0;padding:2px 0"><span><b>Mesa ' + esc(c.mesa || '?') + '</b><small>' + esc(c.dia || '') +
+      ' · consumo ' + pesos(+c.consumo || 0) + ' · pagado ' + pesos(+c.pagato || 0) + '</small></span><span class="st num">' + pesos(+c.monto || 0) + '</span></div>';
+    if (!sel) { h += '<div class="fila2"><button class="azione oro" style="margin-top:4px" data-a="dvAbre" data-k="' + esc(id) + '">Devolver en efectivo</button></div></div>'; return; }
+    if (DV.conf) { var k = DV.conf;
+      h += '<p style="font-size:14px;margin:8px 0 4px"><b>' + esc(k.mensaje || ('Devolver ' + pesos(k.monto) + ' en efectivo.')) + '</b><br>Mesa ' + esc(k.mesa || c.mesa || '?') + ' del ' + esc(k.dia_conto || c.dia || '') +
+        ' · entrega <b>' + esc(k.entregado_por) + '</b> (tiene ' + pesos(+k.en_mano || 0) + ') · «' + esc(String(DV.mot || '').trim()) + '»</p>' +
+        '<div class="fila2"><button class="azione" style="margin-top:6px" data-a="dvCorr">Corregir</button><button class="azione oro" style="margin-top:6px" data-a="dvSi"' + (DV.invio ? ' disabled' : '') + '>' + (DV.invio ? '…' : 'Sí, devolver ' + pesos(k.monto)) + '</button></div></div>';
+      return; }
+    var ms = dvConEfectivo();
+    h += '<p style="font-size:13px;margin:6px 0 4px">¿Quién entrega el efectivo?</p>' + (ms.length ? '<div class="fila2" style="flex-wrap:wrap">' + ms.map(function (m) {
+        return '<button class="azione' + (DV.ent === m.mesero ? ' oro' : '') + '" style="margin:2px;flex:0 0 auto" data-a="dvEnt" data-k="' + esc(m.mesero) + '">' + esc(m.mesero) + ' · ' + pesos(+m.en_mano || 0) + '</button>'; }).join('') + '</div>'
+        : '<p class="vacio">Nadie tiene efectivo en la mano ahora.</p>') +
+      '<input id="dvMot" placeholder="Motivo (mínimo 8 letras)" autocomplete="off" maxlength="200" value="' + esc(DV.mot) + '" oninput="DV.mot=this.value" class="cpIn">' +
+      '<input id="dvPin" type="password" inputmode="numeric" placeholder="Tu PIN de JL" autocomplete="off" data-1p-ignore data-lpignore="true" maxlength="8" value="" oninput="DV.pin=this.value" class="cpIn">' +
+      '<div class="fila2"><button class="azione" style="margin-top:6px" data-a="dvNo">Volver</button><button class="azione oro" style="margin-top:6px" data-a="dvRev"' + (DV.invio || !ms.length ? ' disabled' : '') + '>' + (DV.invio ? '…' : 'Revisar') + '</button></div></div>'; });
+  return h + '<p style="font-size:11px;color:var(--ink3);margin-top:6px">Cuentas de los últimos 7 días que pagaron más de lo consumido. La cifra la calcula el sistema; el efectivo sale de quien lo entrega.</p></div>';
+}
+function dvSalida(msg) { DV.pin = ''; var p = document.getElementById('dvPin'); if (p) p.value = ''; if (msg !== undefined) DV.msg = msg; }
+async function dvManda(visto) {
+  if (DV.invio || !DV.sel) return;
+  var id = DV.sel, pin = String(DV.pin || '').replace(/\D/g, ''), mot = String(DV.mot || '').trim();
+  if (!DV.ent) { DV.msg = '⚠️ ' + DV_ERR.entregado_por_missing; jlPinta(true); return; }
+  if (mot.length < 8) { DV.msg = '⚠️ ' + DV_ERR.motivo_corto; jlPinta(true); return; }
+  if (pin.length < 4) { DV.msg = '⚠️ ' + DV_ERR.pin_jl_requerido; jlPinta(true); return; }
+  if (!DV.uid[id]) DV.uid[id] = dvUid();
+  var b = { verbo: 'devolucion_efectivo', pin_jl: pin, uid_gesto: DV.uid[id], conto_id: id, entregado_por: DV.ent, motivo: mot };
+  if (visto != null) b.visto = visto;
+  DV.invio = true; DV.msg = ''; jlPinta(true);
+  var j = null; try { j = await cjPost(b); } catch (e) { j = { ok: false, error: 'sin_conexion' }; }
+  DV.invio = false;
+  if (j && j.ok === true) { DV.hechos[id] = 1; var c = DV.conf; DV.sel = null; DV.conf = null; DV.ent = ''; DV.mot = '';
+    dvSalida('✓ Devuelto ' + pesos(+j.monto || 0) + ' en efectivo · mesa ' + (j.mesa || (c && c.mesa) || '?') + ' · entregó ' + (j.entregado_por || '')); CJ.ts = 0; setTimeout(cjGiro, 0); jlPinta(true); return; }
+  var e = j && j.error;
+  if (e === 'apagado') { DV.apagado = true; dvSalida(''); jlPinta(true); return; }
+  if (e === 'confirma' || e === 'monto_cambiato') { DV.conf = { monto: +j.monto || 0, en_mano: +j.en_mano || 0, entregado_por: j.entregado_por || DV.ent, mesa: j.mesa, dia_conto: j.dia_conto, mensaje: e === 'confirma' ? j.mensaje : '' };
+    DV.msg = e === 'monto_cambiato' ? '⚠️ ' + dvMsgDi(j, e) : ''; jlPinta(true); return; }   // il PIN resta in memoria fino al «Sí»
+  if (/^pin_jl_/.test(String(e))) { dvSalida('⚠️ ' + dvMsgDi(j, e)); DV.conf = null; jlPinta(true); return; }
+  if (e === 'nada_que_devolver' || e === 'ya_devuelto') { DV.hechos[id] = 1; DV.sel = null; DV.conf = null; dvSalida('⚠️ ' + dvMsgDi(j, e)); DV.ts = 0; jlPinta(true); return; }
+  DV.conf = null; DV.msg = '⚠️ ' + dvMsgDi(j, e); jlPinta(true);   // excede_en_mano · caja_no_responde · pg_no_responde · en_curso · …: si resta sulla card, PIN in memoria
 }
 /* ═══ [28-nov · jl v0.6.32 · 🛎 SALA V35 · 🎛 V35 «I CONTI DEI GIORNI PASSATI SONO VIVI IN PG MA IL JL NON LI VEDE»] ═══
    Cinque conti vivi del 24-26 nov sulle mesas della casa (194-196, 82) e le prove 997/998: il JL non li vedeva e non poteva chiuderli. Qui una riga per
@@ -3093,7 +3171,8 @@ function jlVolver() {
 /* [v0.5.0 · v50 della demo] si riparte sempre da Servicio, a schermata pulita: quando l'app torna visibile e dopo IDLE_MIN minuti senza tocchi
    (3, deciso da Alberto il 15-nov). Un ritiro in corso NON si perde: CJ.ret resta, e il pallino su Caja lo dice. */
 var IDLE_MIN = 3, _idleT = null;
-function aServicio() { juReset(); if (VISTA.filtro) { VISTA._filtroMano = false; gzCarica(); } VISTA.filtro = false;   // [v0.6.20]
+function aServicio() { if (!DV.invio) { DV.sel = null; DV.conf = null; dvSalida(); } juReset();   // [#13] il PIN battuto non resta in memoria dopo 3′ fermi
+ if (VISTA.filtro) { VISTA._filtroMano = false; gzCarica(); } VISTA.filtro = false;   // [v0.6.20]
   PET.msg = ''; LV.pl = null; LV.ed = null; LV.arm = null; LV.abrir = false; LV.msg = ''; CJ.cie = null; OB.sel = null; if (!LS.vuelo) lsReset(); var _ae = document.activeElement; if (_ae && (_ae.id === 'lsTel' || _ae.id === 'lsPre')) _ae.blur(); ir(0); }   // [27-nov · 🖐] il celular del cliente non resta nel telefono; col fuoco nel campo jlPinta non ridisegnerebbe (🛎 «SÌ, LA CARD VA BENE IN LOCAL»)
 function despierta() { clearTimeout(_idleT); _idleT = setTimeout(aServicio, IDLE_MIN * 60000); }
 ['pointerdown', 'keydown'].forEach(function (e) { document.addEventListener(e, despierta, true); });
@@ -3357,6 +3436,12 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'cpPara') { CP.para = el.getAttribute('data-k'); jlPinta(true); }
   else if (a === 'cpNo') { CP.sel = null; CP.modo = 'fam'; CP.cod = ''; CP.vou = ''; CP.conf = false; CP.otro = false; CP.msg = ''; jlPinta(true); }
   else if (a === 'cpSi') { cpCierra(); }
+  else if (a === 'dvAbre') { if (!DV.invio) { DV.sel = el.getAttribute('data-k'); DV.ent = ''; DV.mot = ''; DV.conf = null; dvSalida(''); jlPinta(true); } }   // [#13]
+  else if (a === 'dvEnt') { if (!DV.invio) { var _dm = document.getElementById('dvMot'); if (_dm) DV.mot = _dm.value; var _dp = document.getElementById('dvPin'); if (_dp) DV.pin = _dp.value; DV.ent = el.getAttribute('data-k'); jlPinta(true); var _dp2 = document.getElementById('dvPin'); if (_dp2 && DV.pin) _dp2.value = DV.pin; } }
+  else if (a === 'dvRev') { var _dp3 = document.getElementById('dvPin'); if (_dp3) DV.pin = _dp3.value; dvManda(null); }
+  else if (a === 'dvSi') { if (DV.conf) dvManda(DV.conf.monto); }
+  else if (a === 'dvCorr') { DV.conf = null; dvSalida(''); jlPinta(true); }
+  else if (a === 'dvNo') { if (!DV.invio) { DV.sel = null; DV.conf = null; DV.ent = ''; DV.mot = ''; dvSalida(''); jlPinta(true); } }
   else if (a === 'ciAbre') { CI.abierto = true; CI.turno = CI.turno || ciTurnoDef(); CI.msg = ''; jlPinta(true); }   // [v0.6.41] J2
   else if (a === 'ciTurno') { if (!CI.vuelo) { var _cm = document.getElementById('ciMot'); if (_cm) CI.motivo = _cm.value; CI.turno = el.getAttribute('data-k'); jlPinta(true); } }
   else if (a === 'ciNo') { if (!CI.vuelo) { CI = { abierto: false, motivo: '', pin: '', turno: '', uid: '', vuelo: false, msg: '' }; jlPinta(true); } }
