@@ -456,6 +456,7 @@ var SES = (function () {
   var pin = '', user = '', codigo = '', nombre = '';
   try { pin = sessionStorage.getItem('jl_pin') || ''; user = sessionStorage.getItem('jl_user') || ''; codigo = sessionStorage.getItem('jl_codigo') || ''; nombre = sessionStorage.getItem('jl_nombre') || ''; } catch (e) {}   // [v0.6.15] grezzo: «sigla|nome», si legge sotto
   var fuera = ''; try { fuera = sessionStorage.getItem('jl_fuera') || ''; } catch (e) {}   // [#78] dopo «Salir» o una sessione scaduta: il codigo e la sigla di app_jl non tornano
+  if (fuera) { pin = ''; user = ''; codigo = ''; nombre = ''; }   // [#78 · D2 di 🍳] fuori è fuori: anche un `jl_codigo` riscritto da una risposta arrivata dopo «Salir» non vale
   if (!codigo && !fuera) {
     try {
       var c = JSON.parse(localStorage.getItem('jl_cache_' + CFG.LOCAL) || 'null');
@@ -624,18 +625,24 @@ function jlSesScaduta(ora) {
   return '';
 }
 function jlSalir(perche) {
+  _jlUscendo = true;
   try { ['jl_pin', 'jl_user', 'jl_codigo', 'jl_nombre', 'jl_pin_ts', 'jl_tocco_ts'].forEach(function (k) { sessionStorage.removeItem(k); }); sessionStorage.setItem('jl_fuera', perche || 'salir'); } catch (e) {}
   if (perche === 'salir') { try { localStorage.setItem('jl_salida', String(Date.now())); } catch (e) {} }   // le altre schede del telefono
   SES.pin = ''; SES.user = ''; SES.codigo = ''; SES.nombre = '';
   try { location.replace(location.pathname + location.search); } catch (e) { location.reload(); }
 }
+/* [#78 · D3 di 🍳] una scheda sospesa non sente l'evento `storage`: quando torna (o al primo tocco) confronta l'ora di «Salir» con quella del suo PIN.
+   Senza leva, come «Salir». Una sessione senza l'ora del PIN (di prima della versione) è più vecchia di qualunque «Salir». */
+function jlSalidaDopo() { if (!SES.pin) return false; var s = 0; try { s = +localStorage.getItem('jl_salida') || 0; } catch (e) {} return s > 0 && s > (+jlSesGet('jl_pin_ts') || 0); }
+var _jlUscendo = false;   // [#78 · D1] dal momento di jlSalir alla ricarica nessun tocco passa
 function jlSesGuarda(e) {
-  var m = jlSesScaduta();
-  if (m) { if (e && e.type !== 'visibilitychange') { try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (x) {} } jlSalir(m); return true; }
+  var m = _jlUscendo ? 'uscendo' : jlSalidaDopo() ? 'otra' : jlSesScaduta();
+  if (m) { if (e && e.type !== 'visibilitychange') { try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (x) {} } if (m !== 'uscendo') jlSalir(m); return true; }
   if (e && (e.type === 'pointerdown' || e.type === 'keydown') && SES.pin) { var n = Date.now(); if (n - _jlSesTocco > JL_SES_TOCCO_MS) { _jlSesTocco = n; jlSesSet('jl_tocco_ts', n); } }
   return false;
 }
-['pointerdown', 'keydown'].forEach(function (ev) { window.addEventListener(ev, jlSesGuarda, true); });   // window, in cattura: prima di ogni altro ascoltatore
+/* [#78 · D1 di 🍳] anche `click` e `touchstart`: un `pointerdown` prevenuto non annulla il `click` che segue, e i bottoni rispondono al `click`. */
+['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (ev) { window.addEventListener(ev, jlSesGuarda, { capture: true, passive: false }); });   // window, in cattura: prima di ogni altro ascoltatore
 document.addEventListener('visibilitychange', function (e) { if (document.visibilityState === 'visible') jlSesGuarda(e); });
 setInterval(function () { jlSesGuarda(null); }, 60000);
 window.addEventListener('storage', function (e) { if (e.key === 'jl_salida' && e.newValue && SES.pin) jlSalir('otra'); });
