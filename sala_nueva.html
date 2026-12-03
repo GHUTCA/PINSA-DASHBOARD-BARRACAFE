@@ -3625,6 +3625,7 @@ function snLeggiSalud() {
     SN.jlJunta = snSoloPlazaLeva(leva('jl_junta_on'));   /* [v0.15.74 · D-566] il JL junta e separa firmato col suo PIN (⚙️ JL_JUNTA_ON, elenco di locali) */
     SN.petCoppia = snSoloPlazaLeva(leva('pet_coppia_2x1_on'));   /* [v0.15.90] la guardia della coppia al bordo (PET_COPPIA_2X1_ON, elenco di locali) */
     SN.mddPostre = snSoloPlazaLeva(leva('mdd_postre_espera_on'));   /* [v0.15.86] il postre del Menú del día in attesa (MDD_POSTRE_ESPERA_ON: elenco di locali): spenta ⇒ il menù parte come oggi */
+    SN.contoAp = leva('conto_apertura_on') === '1';   /* [03-dic · Alberto 18:16] /conto: chi ha aperto il conto, prima fonte dell'intestatario del JL (CONTO_APERTURA_ON, "1" sul vivo) */
     SN.guiaCerca = snSoloPlazaLeva(leva('guia_cerca_on'));   /* [03-dic · v0.15.98.100 · #83] «¿ya está registrada?» prima del foglio della guía (GUIA_CERCA_ON di ⚙️: elenco di locali, nasce ""). Spenta ⇒ il foglio di ieri */
     SN.quitarSinPin = snSoloPlazaLeva(leva('quitar_sin_pin_on'));   /* [03-dic · AUT-1464 · Alberto «il garzón da solo senza PIN, avviso al JL»] QUITAR_SIN_PIN_ON: elenco di locali, nasce "" */
     SN.bolMano = snSoloPlazaLeva(leva('boleta_imprime_gesto_on'));   /* [v0.15.94 · D-578 · ⚙️ «IL BORDO: SCRITTO. arq-boleta-gesto»] la boleta si stampa solo col tocco (BOLETA_IMPRIME_GESTO_ON: elenco di locali): spenta ⇒ niente bottone, come oggi */
@@ -6910,7 +6911,8 @@ async function snCobrarVivo(med, partes) {
     /* [03-dic · v0.15.98.100 · Alberto 18:09 «meno se sto facendo l'operazione dal JL» · ⚙️ «IL BORDO NON HA NIENTE DA CAMBIARE»]
        il JL non si ferma MAI sull'intestatario: se la sala non dice il garzón in modo univoco, il pago parte senza `intestatario`
        (il bordo lo tiene facoltativo: resta a nome di chi incassa, il JL, come prima del 10-ott). A $0 (FAM, cortesía) nemmeno si chiede. */
-    var _int = _cero ? { ok: false } : snJlIntestatario(b.body.mesas || [m]);
+    var _ms = b.body.mesas || [m], _int = _cero ? { ok: false } : snJlIntestatario(_ms);
+    if (!_cero && SN.contoAp && (!_int.ok || _int.via === 'mesa_en_sala')) { var _ap = await snContoAp(_ms); if (_ap) _int = snJlIntestatario(_ms, _ap); }   // [03-dic] chi ha aperto il conto viene prima
     if (_int.ok) { b.body.intestatario = _int.nombre; b.body.intestatario_plaza = _int.plaza; b.body.intestatario_fonte = _int.fonte_plaza; }
   }
   SNP.vuelo = true; pinta();   // [v0.10.6] da qui nessun secondo tocco, anche dentro la finestra del DESHACER
@@ -7594,7 +7596,7 @@ function snIntestPuro(mesas, plazaDe, todos, apertura) {
 }
 /* la plaza del tavolo si cerca PRIMA nella sala letta adesso (mesas/mios/pendientes/por_limpiar di OGNI mesero), poi nella memoria del
    telefono (la fetta del padrone), e la fonte viaggia (`fonte_plaza`), come la sala viva (`_jlIntestatario`, 🟡② di EL GIRO del 10-ott) */
-function snJlIntestatario(mesas) {
+function snJlIntestatario(mesas, ap) {   // [03-dic] `ap` = la risposta di /conto (chi ha aperto il conto), facoltativa
   var todos = VV.todos;
   if (!todos) return { ok: false, motivo: 'sala_no_leida', mesa: String((mesas || [])[0] || ''), plaza: '' };
   var fonte = 'sala';
@@ -7612,6 +7614,9 @@ function snJlIntestatario(mesas) {
     return '';
   };
   var r = snIntestPuro(mesas, dam, todos);
+  /* [03-dic · Alberto 18:16 «se Ray ha aperto il tavolo dovremmo sapere che il tavolo è il suo»] plaza condivisa: la PRIMA fonte è chi ha aperto
+     il conto (/conto del bordo, CONTO_APERTURA_ON). Se /conto non lo dice, sotto: il mesero delle righe. Mai un fermo (il chiamante). */
+  if (!r.ok && r.motivo === 'plaza_condivisa' && ap) { var r2 = snIntestPuro(mesas, dam, todos, ap); if (r2.ok) { r2.via = 'conto'; r2.fonte_plaza = fonte; return r2; } }
   /* [03-dic · v0.15.98.100 · 🛎 SALA V35 · Alberto 18:09, mesa 74 FAM di Ray dal JL2: «sono troppe richieste… meno se sto facendo l'operazione dal JL»]
      Plaza con più meseros e CONTO_APERTURA_ON spenta: il JL non si ferma più. Il cobro va al garzón che la sala MOSTRA su quella mesa
      (la fetta che la porta in mesas/mios/pendientes/por_limpiar), purché sia uno dei padroni della plaza e sia uno solo per tutte le mesas.
@@ -7646,6 +7651,12 @@ var SN_INTEST_MSG = {
   conto_fuera_duenos: 'Quien abrió la cuenta no es dueño de esta plaza — avisa al administrador; el cobro no se hace a tu nombre.',
   junta_con_varios_meseros: 'Las mesas de esta junta son de meseros distintos — no se puede cobrar junto.'
 };
+/* GET /conto/<L>?mesas=… (la stessa rotta della sala vecchia, AUT-0646): { ok, mesas: { <mesa>: { mesero, motivo } } }. Errore o 3 s ⇒ null, e si va avanti */
+async function snContoAp(mesas) {
+  try { var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 3000);
+    var rr = await fetch(VV.URL + '/conto/' + encodeURIComponent(VV.LOCAL) + '?mesas=' + encodeURIComponent((mesas || []).join(',')), { signal: ctrl.signal, cache: 'no-store', headers: { 'X-Borde-Token': VV.T } });
+    clearTimeout(to); var jj = await rr.json(); return (rr.ok && jj && jj.ok && jj.mesas && typeof jj.mesas === 'object') ? jj.mesas : null;
+  } catch (e) { return null; } }
 function snJlIntMsg(a) { return SN_INTEST_MSG[a && a.motivo] || 'No se pudo saber el mesero de esta mesa.'; }
 var VV = { URL: 'https://pinsita-borde.alberto-agostini.workers.dev',
   T: '7QvreCN5fzM40GW2Me8vfvNwIwcA9RDnTceXMwgZ',

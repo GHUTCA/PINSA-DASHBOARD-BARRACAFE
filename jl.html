@@ -834,8 +834,9 @@ function plazasVista(slug) {
   var g = VISTA.mod && VISTA.mod.gente.filter(function (x) { return x.slug === slug; })[0];
   if (!g) { VISTA.plz = null; return servicio(); }
   return '<span class="volver" data-a="volver">‹ Servicio</span><div class="vetro"><h4>' + esc(g.n) + ' · plazas</h4>' + g.plazas.map(function (p) {
-    return '<div class="riga"><span><b>' + esc(p.nombre) + '</b><small>mesas ' + esc(p.mesas.join(' · ') || '—') + '</small></span><span class="st">venta por plaza sin dato</span></div>';
-  }).join('') + '<div class="sub">Venta de ' + esc(g.n) + ' en sus plazas: ' + (g.venta == null ? 'sin dato' : pesos(g.venta)) + '</div></div>';
+    /* [03-dic · jl v0.6.87 · Alberto 18:16: la card «Ray · plazas» non si toccava] ogni plaza porta a Local, al suo editor (lo stesso di «lvPl»): lì si corregge chi la tiene */
+    return '<div class="riga" data-a="gzPl" data-k="' + esc(p.nombre) + '" style="cursor:pointer;min-height:44px"><span><b>' + esc(p.nombre) + '</b><small>mesas ' + esc(p.mesas.join(' · ') || '—') + '</small></span><span class="st">Corregir ›</span></div>';
+  }).join('') + '<div class="sub">Toca una plaza para cambiar quién la tiene.</div><div class="sub">Venta de ' + esc(g.n) + ' en sus plazas: ' + (g.venta == null ? 'sin dato' : pesos(g.venta)) + '</div></div>';
 }
 /* [v0.2.0 · la testata v50 + P4] campanella (mesas che chiamano o chiedono il conto, una volta per mesa) · 86 · la venta del turno
    (somma delle `venta_turno.venta` dei garzones; un garzón senza il dato si dice, non si conta come 0) */
@@ -1260,7 +1261,7 @@ function tuPlazas() {
    JL_TARDE_MIN e non ha marcato · «entra HH:MM» se la franja non è ancora iniziata. L'ora di Santiago (prAhora); una franja che passa la mezzanotte si
    misura con la differenza più corta. Nessun dato nuovo, nessuna lettura nuova: è il turno che la jl legge già. */
 function tuHHMM(iso) { try { return new Date(iso).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', hour12: false }); } catch (e) { return ''; } }
-function tuEntro(c, ora) {
+function tuEntroStato(c, ora) {   // [03-dic · jl v0.6.87 · 🔴 di 🍳] era un secondo `tuEntro`: la dichiarazione di r.1380 (3 argomenti) vinceva e i chip «entró · no llegó · entra» non uscivano mai
   if (c.hi) { var hh = tuHHMM(c.hi); return { k: 'entro', txt: 'entró' + (hh ? ' ' + hh : '') }; }
   var m = /^(\d{2}):(\d{2})/.exec(String(c.f || '')), o = /^(\d{2}):(\d{2})$/.exec(String(ora || '')); if (!m || !o) return null;
   /* [v0.6.62 · 🍳 21:24] sul GIORNO OPERATIVO (taglio 06:00): un'ora prima delle 06 è «dopo mezzanotte» e vale +24 h, per la franja come per l'ora */
@@ -1268,8 +1269,8 @@ function tuEntro(c, ora) {
   if (d < 0) return { k: 'entra', txt: 'entra ' + m[1] + ':' + m[2] };
   return d > JL_TARDE_MIN ? { k: 'no', txt: 'no llegó' } : { k: 'entra', txt: 'entra ' + m[1] + ':' + m[2] };
 }
-function tuEntroChip(c, ora) { var e = tuEntro(c, ora); if (!e) return ''; return '<span class="tc' + (e.k === 'entro' ? ' ok' : e.k === 'no' ? ' no' : '') + '">' + esc(e.txt) + '</span>'; }
-function tuNoLlegaron(ora) { var out = []; tuPlazas().forEach(function (x) { x.chi.forEach(function (c) { var e = tuEntro(c, ora); if (e && e.k === 'no' && out.indexOf(c.n) < 0) out.push(c.n); }); }); return out; }
+function tuEntroChip(c, ora) { var e = tuEntroStato(c, ora); if (!e) return ''; return '<span class="tc' + (e.k === 'entro' ? ' ok' : e.k === 'no' ? ' no' : '') + '">' + esc(e.txt) + '</span>'; }
+function tuNoLlegaron(ora) { var out = []; tuPlazas().forEach(function (x) { x.chi.forEach(function (c) { var e = tuEntroStato(c, ora); if (e && e.k === 'no' && out.indexOf(c.n) < 0) out.push(c.n); }); }); return out; }
 function tuSinG() { return tuPlazas().filter(function (x) { return !x.chi.length; }).length; }
 /* ═══ [v0.5.2 · LOCAL, SECONDA METÀ] I GESTI DEL TURNO — portati da app_jl v1.44.x (`_asignarPorBordo`, `_aperturaPorBordo`, `cjSaldosGate`), non riscritti ═══
    · La persona si manda per `persona_id`, dalla lista `GET /turno/estado/<LOC_PG>` (staff con `en_plaza`). Un nome che non si risolve: non si scrive.
@@ -3498,6 +3499,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'lsHacer') { var ti = document.getElementById('lsTel'); if (ti) LS.tel = ti.value; lsHacer(); }
   else if (a === 'lsOtro') { lsReset(); jlPinta(true); }
   /* [v0.5.2] i gesti del turno in Local */
+  else if (a === 'gzPl') { var _pk = el.getAttribute('data-k'); ir(1); LV.arm = null; LV.pl = _pk; LV.ed = null; LV.msg = ''; jlPinta(true); }   // [v0.6.87] dalla card del garzón alla plaza, in Local
   else if (a === 'lvPl') { LV.pl = el.getAttribute('data-k'); LV.ed = null; LV.msg = ''; jlPinta(true); document.getElementById('body').scrollTop = 0; }
   else if (a === 'lvHora' || a === 'lvMover' || a === 'lvQuitar') { var xi = +el.getAttribute('data-i'), xp = tuPlazas().filter(function (y) { return y.p === LV.pl; })[0], c = xp && xp.chi[xi]; if (c) { var hh = c.f.split('-'); LV.ed = { modo: a === 'lvHora' ? 'hora' : a === 'lvMover' ? 'mover' : 'quitar', i: xi, n: c.n, f: c.f, e: hh[0] || '10:00', s: hh[1] || '18:30' }; LV.msg = ''; jlPinta(true); } }
   else if (a === 'lvNo') { LV.ed = null; jlPinta(true); }
