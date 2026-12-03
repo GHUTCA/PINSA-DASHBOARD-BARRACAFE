@@ -857,8 +857,28 @@ function jlConti(M) {
    FA la correccion nel bordo (la `_correccion` di oggi); di un descuento congela la foto del conto, e la consuma il cobro della sala nueva col suo `aut_uid` (⚙️ `_petConsuma`, a leva DESCUENTO_AUT_ON).
    Gli `items` della petición sono le quantità FINALI per id (come la correccion): ciò che esce = la riga del pedido meno la finale. */
 var PET = { lista: null, ped: {}, aperta: null, msg: '', vuelo: false, dubbio: {}, letti: {} };
+/* ═══ [03-dic · jl v0.6.86 · 🛎 SALA V35 · AUT-1464 · Alberto 12:30 «il garzón da solo senza PIN, avviso al JL»] I DESCUENTOS TOLTI DAL GARZÓN ═══
+   Il contratto è di ⚙️ `arq-quitar-sin-pin-su-0d24e5d` @ `ba9687d`: `sala_vista.quitados` accanto a `peticiones` (ultime 4 h, il più recente prima,
+   ≤ 30) con `id · mesa · conto_id · fam · etiqueta · pct · sconto · autorizo · chi · ts · min`; a leva QUITAR_SIN_PIN_ON spenta il campo non c'è.
+   Una card in testa a Servicio con quelli NON ancora visti su questo telefono: «Mesa 40 · Banco Falabella −20% · lo quitó Carlos · lo había
+   autorizado JL2 · hace 3′». «Entendido» li segna visti (solo gli id, in sessionStorage della scheda: nessun dato di persone). Il conto è già tornato
+   pieno: è un avviso, non una decisione. */
+var QT = { lista: null, visti: (function () { try { return JSON.parse(sessionStorage.getItem('jl_quit_visti') || '{}') || {}; } catch (e) { return {}; } })() };
+function qtNuovi() { return (QT.lista || []).filter(function (q) { return q && q.id != null && !QT.visti[String(q.id)]; }); }
+function qtHtml() {
+  var n = qtNuovi(); if (!n.length) return '';
+  return '<div class="vetro alerta"><h4>' + (n.length === 1 ? 'Un garzón quitó un descuento' : n.length + ' descuentos quitados por el garzón') + '</h4>' +
+    n.slice(0, 6).map(function (q) {
+      var nom = q.fam ? 'FAM' : String(q.etiqueta || 'Descuento') + (+q.pct ? ' −' + Math.round(+q.pct) + '%' : '');
+      return '<div class="riga"><span><b>Mesa ' + esc(q.mesa || '?') + '</b> · ' + esc(nom) + '<small>lo quitó ' + esc(q.chi || '—') + (q.autorizo ? ' · lo había autorizado ' + esc(q.autorizo) : '') +
+        (q.min != null ? ' · hace ' + Math.max(0, Math.round(+q.min || 0)) + '′' : '') + '</small></span>' + (+q.sconto ? '<span class="st num">+' + pesos(+q.sconto) + '</span>' : '') + '</div>'; }).join('') +
+    (n.length > 6 ? '<p>y ' + (n.length - 6) + ' más.</p>' : '') +
+    '<p style="font-size:12px">La cuenta volvió a precio completo.</p><button class="azione" data-a="qtVisto">Entendido</button></div>';
+}
+function qtVisto() { qtNuovi().forEach(function (q) { QT.visti[String(q.id)] = 1; }); try { sessionStorage.setItem('jl_quit_visti', JSON.stringify(QT.visti)); } catch (e) {} jlPinta(true); }
 function petDa(dd) {
   PET.lista = Array.isArray(dd && dd.peticiones) ? dd.peticiones : null;
+  QT.lista = Array.isArray(dd && dd.quitados) ? dd.quitados : null;   // [AUT-1464] gli avvisi dei descuentos tolti dal garzón; assente = leva spenta
   var ped = {};   // i pedidos vivi con gli id, per dire COSA esce (jlModelo li legge senza id: non si tocca)
   var ms = (dd && dd.meseros) || {};
   Object.keys(ms).forEach(function (k) { var v = ms[k] || {}; (v.mios || []).concat(v.por_limpiar || []).forEach(function (it) {
@@ -1125,6 +1145,7 @@ function servicio() {
   /* [v0.5.0] il riassunto sta nella testata (tiraSlot), le solicitudes nel campanello: qui solo i garzones, dal basso (il primo in fondo) */
   var h = cardSinPlazas() + jlAyerHtml() + jlOcchiHtml(), pm = petMesas(), lista = '';   // [v0.6.76 · ①] l'allarme prima di tutto   /* [v0.6.58] gli occhi della app_jl, in testa */
   if (PET.msg) h += '<div class="vetro' + (/^✓/.test(PET.msg) ? '' : ' alerta') + '"><p>' + esc(PET.msg) + '</p></div>';
+  h += qtHtml();   // [AUT-1464] l'avviso dei descuentos tolti dal garzón
   if (M.sinDueno.length) h += '<div class="vetro alerta"><h4>QR sin garzón</h4>' + M.sinDueno.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>AUT QR' + (q.min != null ? ' · ' + q.min + '′' : '') + '</small></span><span class="st">' + (q.tot ? pesos(q.tot) : '—') + '</span></div>'; }).join('') + '</div>';
   if (M.espSin && M.espSin.length) h += '<div class="vetro alerta"><h4>Sin garzón</h4>' + M.espSin.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>' + esc(JL_ESP_TXT[q.pr] ? JL_ESP_TXT[q.pr][0] : '') + '</small></span></div>'; }).join('') + '</div>';   // [v0.6.23.6]
   VISTA._gzTop = VISTA.filtro ? gzTop(M, pm) : null;   // [v0.6.18]
@@ -3501,6 +3522,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'cpPara') { CP.para = el.getAttribute('data-k'); jlPinta(true); }
   else if (a === 'cpNo') { CP.sel = null; CP.modo = 'fam'; CP.cod = ''; CP.vou = ''; CP.conf = false; CP.otro = false; CP.msg = ''; jlPinta(true); }
   else if (a === 'cpSi') { cpCierra(); }
+  else if (a === 'qtVisto') { qtVisto(); }   // [AUT-1464]
   else if (a === 'dvAbre') { if (!DV.invio) { DV.sel = el.getAttribute('data-k'); DV.ent = ''; DV.mot = ''; DV.conf = null; dvSalida(''); jlPinta(true); } }   // [#13]
   else if (a === 'dvEnt') { if (!DV.invio) { var _dm = document.getElementById('dvMot'); if (_dm) DV.mot = _dm.value; var _dp = document.getElementById('dvPin'); if (_dp) DV.pin = _dp.value; DV.ent = el.getAttribute('data-k'); jlPinta(true); var _dp2 = document.getElementById('dvPin'); if (_dp2 && DV.pin) _dp2.value = DV.pin; } }
   else if (a === 'dvRev') { var _dp3 = document.getElementById('dvPin'); if (_dp3) DV.pin = _dp3.value; dvManda(null); }
