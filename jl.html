@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.94</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.95</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -1026,15 +1026,17 @@ function petDa(dd) {
   GA.lista = Array.isArray(dd && dd.guia_avisos) ? dd.guia_avisos : null;   // [#83] troppe ricerche di guías; assente = leva spenta
   var ped = {};   // i pedidos vivi con gli id, per dire COSA esce (jlModelo li legge senza id: non si tocca)
   var rq = {};    // [v0.6.94 · D-642] mesa -> le righe che si possono togliere, una per riga di ogni pedido vivo: { u, k, id, n, q, p }
+  var carta = {};   // [v0.6.93 · D-649] mesa -> $ alla carta (petCartaDe), per l'avviso della guía; un pedido in due fette conta una volta (nuovo)
   var ms = (dd && dd.meseros) || {};
   Object.keys(ms).forEach(function (k) { var v = ms[k] || {}; (v.mios || []).concat(v.por_limpiar || []).forEach(function (it) {
     if (!it || !it.uuid) return; var a = []; try { a = JSON.parse(it.items_json || '[]') || []; } catch (e) { a = []; }
     var u = String(it.uuid), nuovo = !ped[u];
+    if (nuovo && it.mesa != null) { var mk = String(it.mesa); carta[mk] = (carta[mk] || 0) + petCartaDe(a); }
     ped[u] = a.map(function (i) { return { id: i.id, n: String(i.nombre || i.n || '').trim(), q: Number(i.qty || i.q || i.cantidad || 1) || 1 }; });
     if (nuovo && it.mesa != null && String(it.estado || '') !== 'pendiente') a.forEach(function (i, ki) { if (jlqRigaOk(i)) (rq[String(it.mesa)] || (rq[String(it.mesa)] = [])).push({ u: u, k: ki, id: String(i.id),
       n: String(i.nombre || i.n || '').trim() || 'producto', q: Number(i.qty || i.q || i.cantidad || 1) || 1, p: Number(i.precio != null ? i.precio : i.p) || 0 }); });
   }); });
-  PET.ped = ped; PET.righe = rq;
+  PET.ped = ped; PET.righe = rq; PET.carta = carta;
   if (PET.aperta && !(PET.lista || []).some(function (x) { return x.id === PET.aperta; })) PET.aperta = null;
 }
 /* ═══ [04-dic · v0.6.94 · 🛎 SALA V35 · D-642 «PRESO, E IL ⚪ ENTRA IN D-642» del 🎛 · Alberto «click e via, troppi click»] «✎ Quitar» SULLA MESA ═══
@@ -1093,6 +1095,13 @@ var SOL_OK = { eliminar: ['Eliminar y avisar al garzón', '✓ Eliminado'], desc
 /* [v0.6.10 · 🛎 SALA V35 · AUT-1189 ③ · D-563 #9] la FAM arriva come un descuento al 100% col `codigo:'fam'` (⚙️ `arq-fam-peticion`): ha la sua classe,
    il suo bottone e dice di chi è il código (`fam.quien`, mai il código), per chi è la mesa (`fam.para`) e il perché (`motivo`) */
 function petEsFam(p) { return !!(p && p.tipo === 'descuento' && p.codigo === 'fam'); }
+/* [04-dic · v0.6.93 · 🛎 SALA V35 · D-649 · 🎛 V35 14:3x «metti un avviso nel foglio del JL quando il tipo è `guia` e ci sono righe alla carta»]
+   Il bordo (`dtoMonto`) sconta solo la carta: per la guía il menú si paga e la carta andrebbe gratis. Fino al ramo `COLACION_GUIA_ON` di ⚙️ la
+   solicitud «Guía turística» su una mesa con righe alla carta lo DICE al JL: «La guía no tiene descuento a la carta». Non blocca: decide il JL.
+   La carta con la regola di `dtoRighe` del bordo: prezzo > 0, né promo, né es_menu, né `cat:'menu_contenitore'`. Pura. */
+function petCartaDe(a) { var t = 0; (a || []).forEach(function (i) { if (!i || i.es_menu || String(i.promo || '').trim() || String(i.cat || '') === 'menu_contenitore') return;
+  var q = Number(i.qty || i.q || i.cantidad || 1) || 1, p = Number(i.precio != null ? i.precio : i.p) || 0; if (p > 0) t += q * p; }); return Math.round(t); }
+function petGuiaCarta(p) { if (!p || p.tipo !== 'descuento' || p.codigo !== 'guia') return 0; var c = (PET.carta || {})[String(p.mesa)]; return c > 0 ? c : 0; }
 function petTipoOk(p) { return p && p.tipo === 'eliminar' ? 'eliminar' : (petEsFam(p) ? 'fam' : 'descuento'); }
 /* il titolo accanto alla pill della classe: senza ripetere «Eliminar» (la pill lo dice già) */
 function petCosa(p) { return String(petTitolo(p)).replace(/^Eliminar /, ''); }
@@ -1350,7 +1359,8 @@ function detalle(gi, m) {
     if (letta && p.tipo === 'eliminar') { var es = petEsce(p, PET.ped[String(p.pedido_uuid)]); dentro = es.length ? es.map(function (z) { return '<div class="riga"><span>' + z.q + ' × ' + esc(z.n) + '</span><span class="st">sale</span></div>'; }).join('') : '<p class="vacio">No veo el pedido en la sala de ahora: puede que ya haya cambiado.</p>'; }
     else if (letta && p.descuento) dentro = petEsFam(p) ? '<p>Autorizada: la mesa queda en $0</p>' : '<p>Autorizado: cobra ' + pesos(p.descuento.monto) + '</p>';   // [v0.6.10]
     else if (letta && p.tipo === 'descuento' && !petEsFam(p)) dentro = (p.motivo_detalle ? '<p style="color:var(--ink2)">' + esc(String(p.motivo_detalle).slice(0, 200)) + '</p>' : '') +
-      (petSinPorque(p) ? '<p style="color:var(--urge);font-weight:700">Falta la explicación del garzón: recházala y que la escriba.</p>' : '');   /* [v0.6.60 · V7] */
+      (petSinPorque(p) ? '<p style="color:var(--urge);font-weight:700">Falta la explicación del garzón: recházala y que la escriba.</p>' : '') +   /* [v0.6.60 · V7] */
+      (petGuiaCarta(p) ? '<p style="color:var(--urge);font-weight:700">⚠️ La guía no tiene descuento a la carta: hay ' + pesos(petGuiaCarta(p)) + ' a la carta en esta mesa. Solo el Menú del día.</p>' : '');   /* [v0.6.93 · D-649] */
     sol = '<div class="solic"><div class="h"><span class="pill bad">' + petClase(p) + '</span> ' + esc(petCosa(p)) + ' <small>' + esc(p.chi_pide || '') + '</small></div>' +
       '<p>' + esc(petMotivo(p, true)) + ' · hace ' + (p.min || 0) + '′</p>' + petPorqueHtml(p) + dentro +   // [RONDA A6 ①] il perché su una riga sua
       (PET.msg && letta ? '<p style="color:' + (PET.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(PET.msg) + '</p>' : '') +
