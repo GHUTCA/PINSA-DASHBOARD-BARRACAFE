@@ -14,6 +14,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0a0a0e">
 <title>JL · Servicio</title>
+<!-- [04-dic · jl v0.6.88 · 🛎 SALA V35 · #85 ⓙ · ⚙️ «LA FONTE DEL JL È SCELTA» e19552f] l'app del JL si mette sulla Home: su iPhone il push arriva
+     SOLO dall'icona (iOS ≥ 16.4). Il service worker NON si registra qui: lo fa jlPushInit, a leva accesa. -->
+<link rel="manifest" href="jl.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BKS JL">
+<link rel="apple-touch-icon" href="mesero_icon_180.png">
 <style>
   :root{
     --ink:#f7f0e2; --ink2:#c9c0b0; --ink3:#8f8779;
@@ -199,10 +207,10 @@
 <div class="app">
   <div class="top">
     <div class="backslot" id="backSlot"></div>
-    <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
+    <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.87</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.88</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -568,6 +576,7 @@ async function jlEntraLeva() {
     if (typeof cshLeva === 'function') cshLeva(salLocale('como_se_hace_on'), SAL.como_se_hace_on != null);
     if (typeof JLPD !== 'undefined') { JLPD.lev = salLocale('como_se_hace_pedir_on'); JLPD.pres = SAL.como_se_hace_pedir_on != null; }   // [«¿Cómo se hace?» ＋ PEDIR] la sua leva, nasce spenta   // [v0.6.25.1 · AUT-1220] «¿Cómo se hace?», nasce spenta
     SAL_MUTO = false;
+    if (typeof jlPushInit === 'function') jlPushInit();   // [v0.6.88 · #85 ⓙ] le leve del push sono in questa stessa lettura
   } catch (e) { SAL_MUTO = true; /* /salud muto: gate resta null ⇒ [v0.6.47] «Probar de nuevo», non più la strada dell'app */ }
   clearTimeout(to);
 }
@@ -649,6 +658,118 @@ setInterval(function () { jlSesGuarda(null); }, 60000);
 window.addEventListener('storage', function (e) { if (e.key === 'jl_salida' && e.newValue && SES.pin) jlSalir('otra'); });
 function jlFueraMsg() { var f = jlSesGet('jl_fuera'); return f === 'dia' ? 'Tu sesión terminó con el día: entra de nuevo con tu PIN.' : f === 'quieto' ? 'Tu sesión se cerró después de ' + JL_SES_IDLE_MIN + ' minutos sin uso: entra de nuevo con tu PIN.' : f === 'otra' ? 'Saliste desde otra pestaña: entra de nuevo con tu PIN.' : ''; }
 function jlSalirPinta() { var b = document.getElementById('salirB'); if (b) b.hidden = !(SES.pin && !DEMO); }
+/* ═══ [04-dic · v0.6.88 · 🛎 SALA V35 · #85 ⓙ · ⚙️ «LA FONTE DEL JL È SCELTA: IL RUOLO NELL'ISCRIZIONE» e19552f · 🛎 «LE DUE RISPOSTE»] IL PUSH AL JL ═══
+   Il bordo (ⓙ) suona il JL quando un pedido QR resta senza conferma per PUSH_JL_N_MIN minuti: «⏱ Mesa N · QR sin confirmar», tocco ⇒
+   `/jl.html?loc=<loc>&mesa=N&da=push`. Il JL lo trova per RUOLO, non per nome né per plaza (nell'asignación una plaza «JL» non esiste):
+   ① «🔔 Avisos» accanto a «Salir», solo con la sessione completa (PIN + sigla + codigo), mai in demo: permesso → subscribe VAPID (la stessa chiave
+     della sala) → `POST <bordo>/suscripcion/<LOCAL>` col token di lettura, corpo della sala nuova + `rol:'jl'` (suscValida: solo 'jl').
+     Il nome è la sigla e il nome della sessione («JL2 · Eduardo», ≤ 60): il bordo non lo usa per trovarlo. Al bordo, mai a Google.
+   ② la leva: `sn_push_on` (la stessa del garzón, forma salLocale) + `push_susc_borde_on "1"`; `?jlpush=1|0` accende/spegne UN telefono.
+   ③ `?mesa=N` (dal tocco): si toglie subito dall'URL; dopo la lettura della sala si apre la sua scheda in Servicio (come «solMesa»); una mesa che la
+     sala non ha ⇒ si resta su Servicio e lo si dice. ④ l'ascolto del service worker è SEMPRE acceso (stessa ragione di sala_nueva, 🍳 4b05c89):
+     `push` a pagina visibile su Android ⇒ niente banner del sistema, quindi la fascia in alto «⏱ Mesa N · Ver» e la sala si rilegge.
+   Il PIN non entra mai qui: la sessione resta quella di sempre. Limite dichiarato: «Salir» non disiscrive il telefono (riceverebbe ancora solo
+   «Mesa N · QR sin confirmar»: nessun dato, nessun importo). */
+var JL_PUSH_VAPID = 'BERzzeTXAMRJhSXl3_nvWxXjLL6qtmg6K4ozmDsdlHbNR7msIIF8TO1s61jkQmU0RPK0e0YCDXVm2PPVx2iaozY';
+var JLPUSH = { st: '', init: false, vuelo: false, mesa: '', ascolta: false, toastT: null };   // st: '' (spento) | 'off' | 'on' | 'bloq' | 'ios' | 'no'
+(function () { try { var q = new URLSearchParams(location.search), m = q.get('mesa'); if (!m) return;
+  JLPUSH.mesa = String(m).trim().slice(0, 12); q.delete('mesa'); q.delete('da');
+  var s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch (e) {} })();
+function jlPushQs() { try { var q = new URLSearchParams(location.search).get('jlpush'); if (q === '1' || q === '0') localStorage.setItem('jl_push', q); return localStorage.getItem('jl_push') || ''; } catch (e) { return ''; } }
+function jlPushLeva() { if (DEMO || salFlag('push_susc_borde_on').trim() !== '1') return false; var q = jlPushQs(); if (q === '0') return false; if (q === '1') return true; return salLocale('sn_push_on'); }
+function jlPushVale() { return jlPushLeva() && !!(SES.pin && SES.user && SES.codigo); }
+function jlPushFalta() { var f = []; if (!('serviceWorker' in navigator)) f.push('SW'); if (!('PushManager' in window)) f.push('Push'); if (typeof Notification === 'undefined') f.push('Notif'); return f; }
+function jlPushIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent || ''); }
+function jlPushStandalone() { try { return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches; } catch (e) { return false; } }
+function jlPushU8(b64) { b64 = b64.replace(/-/g, '+').replace(/_/g, '/'); var p = '='.repeat((4 - b64.length % 4) % 4), r = atob(b64 + p), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+function jlPushNome() { return String(SES.user + (SES.nombre ? ' · ' + SES.nombre : '')).trim().slice(0, 60); }
+function jlPushFirma() { return String(SES.codigo || '') + '|' + jlPushNome(); }
+function jlPushFirmaVista() { try { return localStorage.getItem('jl_push_firma') || ''; } catch (e) { return ''; } }
+function jlPushToast(txt, mesa) {
+  var o = document.getElementById('jlPushT'); if (!o) { o = document.createElement('div'); o.id = 'jlPushT'; document.body.appendChild(o); }
+  o.setAttribute('style', 'position:fixed;left:10px;right:10px;top:10px;z-index:9999;padding:12px 14px;border-radius:14px;background:#1c1a16;color:#f3ead8;' +
+    'border:1px solid rgba(224,169,74,.55);box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:14px;font-weight:650;display:flex;gap:10px;align-items:center');
+  o.innerHTML = '<span style="flex:1">' + esc(txt) + '</span>' + (mesa ? '<button type="button" class="salir" style="color:var(--oro)" onclick="jlPushVai(\'' + esc(String(mesa).replace(/[^0-9A-Za-z_-]/g, '')) + '\')">Ver</button>' : '') +
+    '<button type="button" class="salir" onclick="jlPushToastVia()">✕</button>';
+  clearTimeout(JLPUSH.toastT); JLPUSH.toastT = setTimeout(jlPushToastVia, mesa ? 20000 : 6000);
+}
+function jlPushToastVia() { var o = document.getElementById('jlPushT'); if (o) o.remove(); }
+function jlPushVai(m) { jlPushToastVia(); JLPUSH.mesa = String(m || ''); jlPushAbreMesa(false); }
+/* ③ la mesa del tocco: la scheda di Servicio. Prima della lettura aspetta; dopo, se la sala non la ha, si resta su Servicio e lo si dice. */
+function jlPushAbreMesa(dopoLettura) {
+  var m = String(JLPUSH.mesa || ''); if (!m) return;
+  var dove = null;
+  if (VISTA.mod) VISTA.mod.gente.some(function (g, gi) { if (g.mesas.some(function (y) { return y.m === m; })) { dove = { g: gi, m: m }; return true; } return false; });
+  if (dove) { JLPUSH.mesa = ''; ir(0); VISTA.aperta = dove; jlPinta(true); var b = document.getElementById('body'); if (b) b.scrollTop = 0; return; }
+  if (!dopoLettura) { if (VISTA.mod && typeof jlLeggi === 'function') jlLeggi(); return; }   // la sala che ho non la conosce ancora: la si rilegge una volta
+  JLPUSH.mesa = ''; ir(0); jlPushToast('Mesa ' + m + ': no aparece en la sala ahora. Revisa Servicio.', '');
+}
+/* ④ sempre in ascolto, senza registrare niente */
+function jlPushAscolta() { try { if (!('serviceWorker' in navigator) || JLPUSH.ascolta) return; JLPUSH.ascolta = true;
+  navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (!d) return;
+    if (d.tipo === 'push_abre' && d.mesa) { JLPUSH.mesa = String(d.mesa); jlPushAbreMesa(false); }
+    else if (d.tipo === 'push') { jlPushToast(String(d.title || 'Aviso'), d.mesa ? String(d.mesa) : ''); if (typeof jlLeggi === 'function') jlLeggi(); } });
+} catch (e) {} }
+jlPushAscolta();
+function jlPushInit() {
+  if (!jlPushVale() || JLPUSH.init) { jlPushPinta(); return; }
+  JLPUSH.init = true;
+  if (jlPushFalta().length) { JLPUSH.st = (jlPushIOS() && !jlPushStandalone()) ? 'ios' : 'no'; jlPushPinta(); return; }
+  navigator.serviceWorker.register('pinsita-sw.js').then(function () { return navigator.serviceWorker.ready; })
+    .then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      JLPUSH.st = Notification.permission === 'denied' ? 'bloq' : (sub && Notification.permission === 'granted') ? 'on' : (jlPushIOS() && !jlPushStandalone()) ? 'ios' : 'off';
+      if (JLPUSH.st === 'on' && jlPushFirma() !== jlPushFirmaVista()) jlPushGuarda(sub, true);   // turno o JL cambiati: si rinnova in silenzio
+      jlPushPinta();
+    }).catch(function () { JLPUSH.st = 'no'; jlPushPinta(); });
+}
+async function jlPushGuarda(sub, silenzio) {
+  var j = null, http = 0, ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000);
+  try {
+    var r = await fetch(CFG.BORDE + '/suscripcion/' + encodeURIComponent(CFG.LOCAL), { method: 'POST', cache: 'no-store', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Borde-Token': CFG.T },
+      body: JSON.stringify({ accion: 'guardar', codigo: SES.codigo, nombre: jlPushNome(), subscription: sub.toJSON(), app: 'jl', rol: 'jl' }) });
+    http = r.status; try { j = await r.json(); } catch (e) { j = null; }
+  } catch (e) { j = null; }
+  clearTimeout(to);
+  if (j && j.ok === true && !j.need) { try { localStorage.setItem('jl_push_firma', jlPushFirma()); } catch (e) {} JLPUSH.st = 'on'; if (!silenzio) jlPushToast('🔔 Avisos activados: si un pedido QR espera sin confirmar, te llega aquí.', ''); jlPushPinta(); return true; }
+  if (silenzio) return false;
+  var err = String((j && (j.error || j.need)) || '');
+  jlPushToast(err === 'codigo_no_verificable' || err === 'gas' || err === 'codigo_invalid' ? 'El sistema no reconoce el código del turno: abre el turno o vuelve a entrar.'
+    : http === 404 ? 'Los avisos no están abiertos todavía en el sistema.'
+    : http === 429 ? 'Demasiados intentos: prueba en un minuto.'
+    : err === 'rol_invalido' ? 'El sistema todavía no acepta avisos para el JL.'
+    : 'No se pudieron activar los avisos' + (err ? ' (' + err + ')' : http ? ' (HTTP ' + http + ')' : ': sin conexión') + '. Prueba de nuevo.', '');
+  return false;
+}
+async function jlPushToggle() {
+  if (JLPUSH.vuelo) return;
+  if (JLPUSH.st === 'ios') { jlPushToast('En iPhone los avisos llegan solo desde el ícono: Compartir → «Agregar a inicio», y abre la app desde ahí.', ''); return; }
+  if (JLPUSH.st === 'bloq') { jlPushToast('Los avisos están bloqueados: actívalos en la configuración del sitio de tu navegador.', ''); return; }
+  if (JLPUSH.st === 'no') { jlPushToast('Este teléfono no recibe avisos desde el navegador.', ''); return; }
+  if (!jlPushVale()) return;
+  JLPUSH.vuelo = true; jlPushPinta();
+  try {
+    var reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      var perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm !== 'granted') { JLPUSH.st = perm === 'denied' ? 'bloq' : 'off'; JLPUSH.vuelo = false; jlPushPinta(); if (perm === 'denied') jlPushToast('Dijiste que no: para cambiarlo, configuración del sitio → Notificaciones.', ''); return; }
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: jlPushU8(JL_PUSH_VAPID) });
+    }
+    await jlPushGuarda(sub, false);
+  } catch (e) { jlPushToast('No se pudieron activar los avisos en este teléfono.', ''); }
+  JLPUSH.vuelo = false; jlPushPinta();
+}
+function jlPushPinta() {
+  var b = document.getElementById('jlPushB'); if (!b || !JLPUSH) return;
+  if (!JLPUSH.init && jlPushVale()) { jlPushInit(); return; }   // il codigo può arrivare dopo /salud (jlCodigoDalBordo): si parte alla prima pittura buona
+  var st = jlPushVale() ? JLPUSH.st : '';
+  b.hidden = !st || st === 'no';
+  if (b.hidden) return;
+  b.disabled = !!JLPUSH.vuelo;
+  b.textContent = JLPUSH.vuelo ? '…' : st === 'on' ? '🔔' : st === 'bloq' ? '🔕' : '🔔 Avisos';
+  b.style.color = (st === 'off' || st === 'ios') ? 'var(--oro)' : '';
+  b.setAttribute('aria-label', st === 'on' ? 'Avisos activados' : st === 'bloq' ? 'Avisos bloqueados' : 'Activar avisos');
+}
 function pinHtml() {
   /* [v0.4.2] il form solo a leva accesa e confermata: altrimenti la strada che funziona */
   if (ENTRA.gate !== true && jlTurnoBordo()) return '<div class="vetro alerta"><h4>La entrada con PIN no está activa</h4><p>Avisa a Alberto: aquí se entra con tu PIN de JL.</p></div>';   // [v0.6.23.2]
@@ -714,6 +835,7 @@ async function jlLeggi() {
     if (!dd || !dd.meseros) { VISTA.err = 'El bordo no trae la sala (HTTP ' + http + ')'; jlPinta(); return; }
     VISTA.mod = jlModelo(dd, Date.now()); VISTA.ts = Date.now(); VISTA.err = ''; petDa(dd); juDa(dd);   // [v0.6.22] le junte
     VISTA.edadBordeS = (typeof dd.edad_foto_s === 'number') ? dd.edad_foto_s : null;
+    if (JLPUSH.mesa) jlPushAbreMesa(true);   // [v0.6.88 · #85 ⓙ] la mesa del tocco sulla notifica, ora che la sala è letta
   } catch (e) {
     clearTimeout(to);
     VISTA.err = (e && e.name === 'AbortError') ? 'Sin conexión con el bordo · tardó más de 6 s' : (http ? 'El bordo respondió algo que no se lee (HTTP ' + http + ')' : 'Sin conexión con el bordo');
@@ -3275,7 +3397,7 @@ function jlPinta(forza) {
   b.innerHTML = puEntroHtml() + puBanda() + ((t0 && VISTA.aperta) ? detalle(VISTA.aperta.g, VISTA.aperta.m) : (t0 && PET.aperta) ? petDettaglio() : (t0 && VISTA.plz) ? plazasVista(VISTA.plz) : (t0 && VISTA.sol) ? petLista() : VIS[VISTA.tab]());   // [v0.6.27 · P3] la fascia della porta dopo il tocco
   b.classList.toggle('su', !!(t0 && VISTA.filtro && !VISTA.aperta && !PET.aperta && !VISTA.plz && !VISTA.sol));   // [v0.6.24 · 🎨] col filtro la lista in alto
   b.scrollTop = y;
-  updateDock(); jlPallini(); juBarPinta(); jlSalirPinta();   // [v0.6.22] · [#78]
+  updateDock(); jlPallini(); juBarPinta(); jlSalirPinta(); jlPushPinta();   // [v0.6.22] · [#78] · [v0.6.88 #85]
 }
 function ir(i) {
   VISTA.tab = i; VISTA.aperta = null; VISTA.sol = false; VISTA.plz = null; PET.aperta = null;
