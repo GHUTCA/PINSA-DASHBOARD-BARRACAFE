@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.92</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.94</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -1025,13 +1025,34 @@ function petDa(dd) {
   QT.lista = Array.isArray(dd && dd.quitados) ? dd.quitados : null;   // [AUT-1464] gli avvisi dei descuentos tolti dal garzón; assente = leva spenta
   GA.lista = Array.isArray(dd && dd.guia_avisos) ? dd.guia_avisos : null;   // [#83] troppe ricerche di guías; assente = leva spenta
   var ped = {};   // i pedidos vivi con gli id, per dire COSA esce (jlModelo li legge senza id: non si tocca)
+  var rq = {};    // [v0.6.94 · D-642] mesa -> le righe che si possono togliere, una per riga di ogni pedido vivo: { u, k, id, n, q, p }
   var ms = (dd && dd.meseros) || {};
   Object.keys(ms).forEach(function (k) { var v = ms[k] || {}; (v.mios || []).concat(v.por_limpiar || []).forEach(function (it) {
     if (!it || !it.uuid) return; var a = []; try { a = JSON.parse(it.items_json || '[]') || []; } catch (e) { a = []; }
-    ped[String(it.uuid)] = a.map(function (i) { return { id: i.id, n: String(i.nombre || i.n || '').trim(), q: Number(i.qty || i.q || i.cantidad || 1) || 1 }; });
+    var u = String(it.uuid), nuovo = !ped[u];
+    ped[u] = a.map(function (i) { return { id: i.id, n: String(i.nombre || i.n || '').trim(), q: Number(i.qty || i.q || i.cantidad || 1) || 1 }; });
+    if (nuovo && it.mesa != null && String(it.estado || '') !== 'pendiente') a.forEach(function (i, ki) { if (jlqRigaOk(i)) (rq[String(it.mesa)] || (rq[String(it.mesa)] = [])).push({ u: u, k: ki, id: String(i.id),
+      n: String(i.nombre || i.n || '').trim() || 'producto', q: Number(i.qty || i.q || i.cantidad || 1) || 1, p: Number(i.precio != null ? i.precio : i.p) || 0 }); });
   }); });
-  PET.ped = ped;
+  PET.ped = ped; PET.righe = rq;
   if (PET.aperta && !(PET.lista || []).some(function (x) { return x.id === PET.aperta; })) PET.aperta = null;
+}
+/* ═══ [04-dic · v0.6.94 · 🛎 SALA V35 · D-642 «PRESO, E IL ⚪ ENTRA IN D-642» del 🎛 · Alberto «click e via, troppi click»] «✎ Quitar» SULLA MESA ═══
+   Prima, dalla mesa di questo vetro all'Eliminar: un bottone che si chiama «Cobrar» o «Mover» ⇒ la sala nueva ⇒ la mesa ⇒ «✎ Quitar» ⇒ conferma = 5 tocchi.
+   Ora, a leva accesa (`jl_un_gesto_on` E `corr_per_riga_on`, come il bordo), ogni riga della mesa ha il suo «✎ Quitar»: il tocco apre la sala nueva
+   in modo JL con `quita=<pedido>|<riga_k>|<id>` e lei apre SUBITO il foglio «Quitar · <riga> · mesa N» ⇒ un tocco per aprirlo, uno per confermare.
+   Il gesto lo fa la sala nueva (snJlQVai, il contratto di ⚙️): qui nessuna scrittura. La riga sparita fra i due tocchi ⇒ là si apre la mesa, senza rosso.
+   Le righe vengono dai pedidos VIVI (items_json, con l'indice vero), non dal conto aggregato; come la sala nueva, niente Quitar su coppie 2x1, extra,
+   regali e pedidos ancora pendienti (QR). Leva spenta o sessione incompleta: la mesa resta byte per byte com'era.
+   `data-a="jlq"` e non "sala": `jlPedirBtn` e la guida «¿Cómo se hace?» prendono il PRIMO `a[data-a="sala"]` come «＋ Pedir». Il click delegato
+   non conosce "jlq" ⇒ il link naviga da solo, come i tre di sotto. */
+function jlqRigaOk(i) { return !!i && i.id != null && String(i.id).indexOf('X2X1-') !== 0 && !i.dupla && Number(i.regalo2x1) !== 1 && (Number(i.qty || i.q || i.cantidad || 1) || 0) > 0; }
+function jlqOn() { return !!(SAL && jlLevaLocali(SAL.jl_un_gesto_on) && jlLevaLocali(SAL.corr_per_riga_on)) && jlSessioneCompleta(); }
+function jlqRigheHtml(g, m) {
+  var r = (PET.righe || {})[String(m)] || []; if (!r.length) return '';
+  var base = jlSalaUrl(g, m);
+  return r.map(function (z) { return '<div class="l" style="align-items:center;gap:8px"><span>' + z.q + ' × ' + esc(z.n) + '</span><span style="display:flex;align-items:center;gap:8px"><b class="num">' + pesos(z.q * z.p) + '</b>' +
+    '<a class="azione" data-a="jlq" style="min-height:32px;padding:4px 10px;font-size:13px;width:auto" href="' + esc(base + '&quita=' + encodeURIComponent(z.u + '|' + z.k + '|' + z.id)) + '">✎ Quitar</a></span></div>'; }).join('');
 }
 function petPend() { return (PET.lista || []).filter(function (x) { return x.stato === 'pendiente'; }); }
 /* cosa esce: per ogni id, quante unità il pedido ha e quante ne restano. Pura. */
@@ -1309,7 +1330,7 @@ function servicio() {
 function detalle(gi, m) {
   var g = VISTA.mod && VISTA.mod.gente[gi]; var x = g && g.mesas.filter(function (y) { return y.m === m; })[0];
   if (!x) { VISTA.aperta = null; return servicio(); }
-  var lin = x.items.map(function (i) { return '<div class="l"><span>' + i.q + ' × ' + esc(i.n) + '</span><b class="num">' + pesos(i.q * i.p) + '</b></div>'; }).join('');
+  var lin = (jlqOn() && jlqRigheHtml(g, x.m)) || x.items.map(function (i) { return '<div class="l"><span>' + i.q + ' × ' + esc(i.n) + '</span><b class="num">' + pesos(i.q * i.p) + '</b></div>'; }).join('');   // [v0.6.94 · D-642] a leva accesa le righe portano «✎ Quitar»
   var sent = [];
   if (x.sentada != null) sent.push('Sentada hace ' + x.sentada + ' min');
   if (x.pax) sent.push(x.pax + ' pax');
