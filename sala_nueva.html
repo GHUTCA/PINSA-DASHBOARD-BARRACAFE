@@ -3624,6 +3624,16 @@ var SNPUSH = { st: '', init: false, vuelo: false, mesa: '' };   // st: '' (spent
 (function () { try { var q = new URLSearchParams(location.search); if (q.get('jl') === '1' || !q.get('mesa')) return;
   SNPUSH.mesa = String(q.get('mesa')).trim().slice(0, 12); q.delete('mesa'); q.delete('da');
   var s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch (e) {} })();
+/* [04-dic · 🍳 COCINA «AUT-1472, LATO VETRO» 🟡] L'ASCOLTO DEL SERVICE WORKER È SEMPRE ACCESO, ANCHE A LEVA SPENTA. pinsita-sw.js v3 non sta dietro
+   la leva: un telefono con la registrazione della sala vecchia (scope /) prende la v3 al deploy e, su Android con la sala a vista, manda il push
+   come messaggio invece del banner. Se la pagina ascoltasse solo da snPushInit (leva accesa), quel push sparirebbe in silenzio. Qui si ascolta
+   e basta: nessuna registrazione, nessuna rete. */
+function snPushAscolta() { try { if (!('serviceWorker' in navigator) || SNPUSH.ascolta) return; SNPUSH.ascolta = true;
+  navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (!d) return;
+    if (d.tipo === 'push_abre' && d.mesa && !(typeof SNJL !== 'undefined' && SNJL)) { SNPUSH.mesa = String(d.mesa); snPushAbreMesa(); }
+    else if (d.tipo === 'push' && typeof vvLeggi === 'function') vvLeggi(); });   // la sala è a vista: niente banner, si rilegge subito
+} catch (e) {} }
+snPushAscolta();
 function snPushQs() { try { var q = new URLSearchParams(location.search).get('snpush'); if (q === '1' || q === '0') localStorage.setItem('sala_nueva_push', q); return localStorage.getItem('sala_nueva_push') || ''; } catch (e) { return ''; } }
 function snPushLeva(v, suscViva) { if (!suscViva) return false; var q = snPushQs(); if (q === '0') return false; if (q === '1') return true; return snSoloPlazaLeva(v); }
 function snPushFalta() { var f = []; if (!('serviceWorker' in navigator)) f.push('SW'); if (!('PushManager' in window)) f.push('Push'); if (typeof Notification === 'undefined') f.push('Notif'); return f; }
@@ -3635,9 +3645,6 @@ function snPushInit() {
   if (!snPushVale() || SNPUSH.init) { snPushPinta(); return; }
   SNPUSH.init = true;
   if (snPushFalta().length) { SNPUSH.st = (snPushIOS() && !snPushStandalone()) ? 'ios' : 'no'; snPushPinta(); return; }
-  navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (!d) return;
-    if (d.tipo === 'push_abre' && d.mesa) { SNPUSH.mesa = String(d.mesa); snPushAbreMesa(); }
-    else if (d.tipo === 'push' && typeof vvLeggi === 'function') vvLeggi(); });   // la sala è a vista: niente banner, si rilegge subito
   navigator.serviceWorker.register('pinsita-sw.js').then(function () { return navigator.serviceWorker.ready; })
     .then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
       SNPUSH.st = Notification.permission === 'denied' ? 'bloq' : (sub && Notification.permission === 'granted') ? 'on' : (snPushIOS() && !snPushStandalone()) ? 'ios' : 'off';
