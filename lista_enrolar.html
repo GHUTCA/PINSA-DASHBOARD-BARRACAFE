@@ -121,7 +121,9 @@
     <div class="f"><label class="lbl" for="fReco">¿La recomiendas? <i>· deja una nota para quien decide (opcional)</i></label>
       <textarea id="fReco" class="inp" rows="2" maxlength="280" autocomplete="off" placeholder="Ej.: viene seguido, buena onda con el equipo"></textarea></div>
     <div class="err" id="fErr"></div>
-    <button class="vb pieno" id="bManda">Agregar a La Lista</button>
+    <!-- [#120 · 20:08 · punto 1] dopo un invio con `ruta_apagada` (il DO senza l'env nuovo): i dati restano, si ritenta con lo STESSO uid -->
+    <button class="vb filo hide" id="bReint" style="background:#2a2117;color:var(--oro);border:1px solid rgba(224,169,74,.45);margin-bottom:10px">Reintentar</button>
+    <button class="vb pieno" id="bManda">Enviar postulación</button>
     </div>
     <button class="vb sec" id="bLimpia">Borrar y empezar de nuevo</button>
     <button class="vb sec" id="bVaOlv" style="margin-top:18px;border-top:1px solid var(--filo);border-radius:0">Un cliente ya no quiere ofertas o novedades, o pide que lo borren («Olvídame»)</button>
@@ -167,7 +169,7 @@
     <div class="e">🎟</div><b>La Lista abre muy pronto</b><span>Todavía no se puede agregar gente desde aquí.</span>
   </section>
 
-  <div class="foot"><span id="ver">lista_enrolar v0.2.12 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
+  <div class="foot"><span id="ver">lista_enrolar v0.2.13 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
 </div>
 
 <script>
@@ -232,7 +234,8 @@ const MSG = {
   sesion_invalida: 'Tu turno se cerró o el código cambió. Entra de nuevo.',
   pin_jl_invalido: 'Ese PIN no vale. Entra de nuevo.', pin_jl_requerido: 'Falta tu PIN. Entra de nuevo.',
   pin_jl_bloqueado: 'Tu PIN quedó bloqueado por unos minutos. Pide ayuda al JL.', pin_jl_bloqueado_apparecchio: 'Este teléfono quedó bloqueado por unos minutos.',
-  red: 'Sin conexión. Los datos siguen aquí: toca «Agregar a La Lista» otra vez.',
+  red: 'Sin conexión. Los datos siguen aquí: toca «Enviar postulación» otra vez.',
+  aun_no_abierto: 'Aún no está abierto, prueba en un minuto.',   // [#120 · 20:08 · punto 1] `ruta_apagada` dopo un invio
   recomendacion_larga: 'La nota es muy larga: máximo 280 letras.', recomendacion_forma: 'Revisa la nota.',
 };
 const ERR_NOSTRI = ['uid_forma', 'uid_riusato', 'via_forma', 'enrolado_vuoto', 'persona_ignota', 'local_vuoto'];
@@ -312,7 +315,8 @@ function chiSono(body) {
 }
 
 /* ═══ MODULO ═══ */
-function svuota() { ['fNom', 'fTel', 'fNacD', 'fNacM', 'fNacA', 'fMail', 'fReco'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fFo').checked = false; $('fErr').textContent = ''; ST.uid = nuovoUid(); cancello('scrive'); }
+function svuota() { ['fNom', 'fTel', 'fNacD', 'fNacM', 'fNacA', 'fMail', 'fReco'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fFo').checked = false; $('fErr').textContent = ''; $('bReint').classList.add('hide'); ST.uid = nuovoUid(); cancello('scrive'); }
+$('bReint').onclick = () => $('bManda').onclick();   // [#120 · 20:08] lo stesso gesto, lo stesso uid
 function apriModulo() { svuota(); $('tQuien').textContent = ST.quien; mostra('vForm'); }
 $('bLimpia').onclick = svuota;
 $('bOtro').onclick = () => { ST.ultimo = null; apriModulo(); };
@@ -339,15 +343,19 @@ $('bManda').onclick = async () => {
   if (reco.length > 280) { $('fErr').textContent = MSG.recomendacion_larga; return; }
   const body = { uid: ST.uid, ...(reco ? { recomendacion: reco } : {}), nombre: nombre, telefono: tel, correo: mail, fecha_nacimiento: nac, consenso: CONSENSO, ...($('fOf').checked ? { consenso_ofertas: CONSENSO_OF } : {}), ...($('fPr').checked ? { consenso_proyectos: CONSENSO_PR } : {}), ...(ST.founder && $('fFo').checked ? { consenso_founder: CONSENSO_FO } : {})   /* non spuntata = campo ASSENTE = «no» (⚙️ «IL SECONDO CONSENSO PASSA DAL BORDO») */ };
   chiSono(body);
-  ST.vuelo = true; $('bManda').disabled = true; $('bManda').textContent = 'Guardando…';
+  $('bReint').classList.add('hide');
+  ST.vuelo = true; $('bManda').disabled = true; $('bManda').textContent = 'Enviando…';
   const r = await post('/miembro/' + encodeURIComponent(LOCAL), body);
-  ST.vuelo = false; $('bManda').disabled = false; $('bManda').textContent = 'Agregar a La Lista';
+  ST.vuelo = false; $('bManda').disabled = false; $('bManda').textContent = 'Enviar postulación';
   if (r && r.ok === true && r.id) { r._conNota = !!reco; esito(r, tel); return; }
   const e = (r && r.error) || 'red';
-  if (e === 'ruta_apagada') { mostra('vPronto'); return; }
+  /* ✏️ [07-dic · #120 · 20:08 punto 1] `ruta_apagada` DOPO un invio non è «abre muy pronto»: alle 20:06 era il DO del locale ancora con l'env
+     vecchio, minuti dopo un deploy. I dati restano, l'uid NON cambia (il ritento è idempotente), e «Reintentar» rimanda lo stesso gesto.
+     vPronto non ha più nessun cammino in questa pagina (era raggiunto solo da qui): resta nell'HTML, muta. */
+  if (e === 'ruta_apagada') { $('fErr').textContent = MSG.aun_no_abierto; $('bReint').classList.remove('hide'); return; }
   if (/^(sesion_invalida|pin_jl_)/.test(e)) { esci(); $('entErr').textContent = MSG[e] || MSG.pin_jl_invalido; return; }
   if (e === 'telefono_ya_registrado') { $('fErr').innerHTML = '<span class="ya">Este celular ya está en La Lista.</span> Pídele su link, o búscalo con el JL.'; ST.uidUsato = true; return; }
-  if (ERR_NOSTRI.includes(e)) { console.warn('[lista] rifiuto nostro:', e); ST.uid = nuovoUid(); $('fErr').textContent = 'No pudimos guardarlo. Toca «Agregar a La Lista» otra vez.'; return; }
+  if (ERR_NOSTRI.includes(e)) { console.warn('[lista] rifiuto nostro:', e); ST.uid = nuovoUid(); $('fErr').textContent = 'No pudimos guardarlo. Toca «Enviar postulación» otra vez.'; return; }
   if (e === 'red' || e === 'pg_no_responde') { $('fErr').textContent = MSG.red; return; }   // stesso uid: il ritento è idempotente
   ST.uidUsato = true;
   $('fErr').textContent = MSG[e] || 'No pudimos guardarlo. Prueba otra vez.';
