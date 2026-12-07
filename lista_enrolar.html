@@ -42,6 +42,9 @@
   .tel{display:flex;gap:8px} .tel select{flex:0 0 104px} .tel .inp{min-width:0}
   #eCod{letter-spacing:.35em;font-size:24px;font-weight:800;text-align:center}
   .err{color:var(--urge);font-size:13px;font-weight:650;min-height:18px;margin:4px 2px 8px}
+  .fecha{display:grid;grid-template-columns:74px minmax(0,1fr) 92px;gap:8px} .fecha .inp{padding-left:10px;padding-right:6px;min-width:0}
+  .inp.mal{border-color:var(--urge);box-shadow:0 0 0 3px rgba(240,121,110,.18)}   /* [#120 · 19:49] il celular sbagliato */
+  #fResto.spento{opacity:.42}   /* [#120 · 19:49] il resto del modulo, spento finché il celular non è giusto */
   .vb{border:none;border-radius:18px;font-weight:700;font-size:16px;padding:15px 10px;width:100%;color:var(--ink);display:block}
   .vb.pieno{background:linear-gradient(180deg,var(--oro-hi),var(--oro));color:#241503}
   .vb.sec{background:transparent;color:var(--ink3);font-size:13px;font-weight:600;padding:10px}
@@ -92,15 +95,20 @@
   <section id="vForm" class="hide">
     <h1>Nuevo en La Lista</h1>
     <div class="sub">Llénalo con el cliente al lado. Tarda un minuto.</div>
-    <div class="f"><label class="lbl" for="fNom">Nombre</label>
-      <input id="fNom" class="inp" autocomplete="off" maxlength="120" placeholder="Nombre y apellido"></div>
+    <!-- ✏️ [07-dic · #120 · Alberto 19:49 «o è giusto o non passa oltre»] il celular è il PRIMO campo (come in unete): finché non è giusto, il resto è spento -->
     <div class="f"><label class="lbl" for="fTel">Celular</label>
       <div class="tel">
         <select id="fPre" class="inp"><option value="56">🇨🇱 +56</option><option value="55">🇧🇷 +55</option><option value="54">🇦🇷 +54</option></select>
         <input id="fTel" class="inp" inputmode="tel" autocomplete="off" maxlength="16" placeholder="9 1234 5678">
-      </div></div>
-    <div class="f"><label class="lbl" for="fNac">Fecha de nacimiento <i>· mira su carnet: La Lista es para mayores de 18</i></label>
-      <input id="fNac" class="inp" type="date"></div>
+      </div>
+      <div class="err" id="fTelErr" role="alert"></div></div>
+    <div id="fResto">
+    <div class="f"><label class="lbl" for="fNom">Nombre</label>
+      <input id="fNom" class="inp" autocomplete="off" maxlength="120" placeholder="Nombre y apellido"></div>
+    <!-- [#120 · 19:50] la data al formato cileno: día · mes · año -->
+    <div class="f"><label class="lbl" for="fNacD">Fecha de nacimiento <i>· mira su carnet: La Lista es para mayores de 18</i></label>
+      <div class="fecha"><select id="fNacD" class="inp" aria-label="Día"></select><select id="fNacM" class="inp" aria-label="Mes"></select><select id="fNacA" class="inp" aria-label="Año"></select></div>
+      <div class="err" id="fNacErr" role="alert"></div></div>
     <div class="f"><label class="lbl" for="fMail">Correo <i>· opcional</i></label>
       <input id="fMail" class="inp" type="email" inputmode="email" autocomplete="off" maxlength="200" placeholder="nombre@correo.cl"></div>
     <label class="aviso"><input type="checkbox" id="fOk">
@@ -114,6 +122,7 @@
       <textarea id="fReco" class="inp" rows="2" maxlength="280" autocomplete="off" placeholder="Ej.: viene seguido, buena onda con el equipo"></textarea></div>
     <div class="err" id="fErr"></div>
     <button class="vb pieno" id="bManda">Agregar a La Lista</button>
+    </div>
     <button class="vb sec" id="bLimpia">Borrar y empezar de nuevo</button>
     <button class="vb sec" id="bVaOlv" style="margin-top:18px;border-top:1px solid var(--filo);border-radius:0">Un cliente ya no quiere ofertas o novedades, o pide que lo borren («Olvídame»)</button>
   </section>
@@ -158,7 +167,7 @@
     <div class="e">🎟</div><b>La Lista abre muy pronto</b><span>Todavía no se puede agregar gente desde aquí.</span>
   </section>
 
-  <div class="foot"><span id="ver">lista_enrolar v0.2.11 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
+  <div class="foot"><span id="ver">lista_enrolar v0.2.12 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
 </div>
 
 <script>
@@ -218,6 +227,7 @@ const MSG = {
   rate_limit: 'Muchos intentos seguidos. Prueba en un rato.',
   menor_de_edad: 'La Lista es para mayores de 18 años.',
   fecha_vuota: 'Falta la fecha de nacimiento: mírala en su carnet.',
+  fecha_imposible: 'Esa fecha no existe: revisa el día y el mes.',
   /* i nomi del bordo vivo (⚙️ «I TRE NOMI ESISTONO GIÀ NEL BORDO»): gli stessi di /jl/entra e delle peticiones */
   sesion_invalida: 'Tu turno se cerró o el código cambió. Entra de nuevo.',
   pin_jl_invalido: 'Ese PIN no vale. Entra de nuevo.', pin_jl_requerido: 'Falta tu PIN. Entra de nuevo.',
@@ -302,21 +312,23 @@ function chiSono(body) {
 }
 
 /* ═══ MODULO ═══ */
-function svuota() { ['fNom', 'fTel', 'fNac', 'fMail', 'fReco'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fFo').checked = false; $('fErr').textContent = ''; ST.uid = nuovoUid(); }
+function svuota() { ['fNom', 'fTel', 'fNacD', 'fNacM', 'fNacA', 'fMail', 'fReco'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fFo').checked = false; $('fErr').textContent = ''; ST.uid = nuovoUid(); cancello('scrive'); }
 function apriModulo() { svuota(); $('tQuien').textContent = ST.quien; mostra('vForm'); }
 $('bLimpia').onclick = svuota;
 $('bOtro').onclick = () => { ST.ultimo = null; apriModulo(); };
 /* un campo cambiato dopo un rifiuto ⇒ è un dato diverso: uid nuovo, altrimenti PG risponde uid_riusato */
-['fNom', 'fTel', 'fNac', 'fMail', 'fPre', 'fReco'].forEach(x => $(x).addEventListener('input', () => { if (ST.uidUsato) { ST.uid = nuovoUid(); ST.uidUsato = false; } }));
+['fNom', 'fTel', 'fNacD', 'fNacM', 'fNacA', 'fMail', 'fPre', 'fReco'].forEach(x => $(x).addEventListener('input', () => { if (ST.uidUsato) { ST.uid = nuovoUid(); ST.uidUsato = false; } }));
 
 $('bManda').onclick = async () => {
   if (ST.vuelo) return;
   $('fErr').textContent = '';
   const nombre = $('fNom').value.trim().replace(/\s+/g, ' ');
   const tel = telE164($('fPre').value, $('fTel').value);
-  const nac = $('fNac').value, mail = $('fMail').value.trim();
-  if (!nombre) { $('fErr').textContent = MSG.nombre_vuoto; return; }
+  const nacR = fechaNac(), mail = $('fMail').value.trim();   // [#120 · 19:50] ISO aaaa-mm-gg dai tre selettori: lo stesso campo e la stessa forma di prima
   if (!tel) { $('fErr').textContent = telMsg(MSG.telefono_forma, $('fPre').value); return; }
+  if (!nombre) { $('fErr').textContent = MSG.nombre_vuoto; return; }
+  if (nacR === null) { $('fErr').textContent = MSG.fecha_imposible; return; }
+  const nac = nacR;
   /* 🎛 «LA DATA DI NASCITA: LE PAGINE LA DANNO FACOLTATIVA»: obbligatoria (18 anni + cumpleaños), come la vuole PG (fecha_vuota) */
   if (!nac) { $('fErr').textContent = MSG.fecha_vuota; return; }
   if (nac > oggiIso() || nac < '1900-01-01') { $('fErr').textContent = MSG.fecha_futuro; return; }
@@ -419,8 +431,62 @@ $('bWa').onclick = () => {
   window.open('https://wa.me/' + ST.ultimo.tel.replace('+', '') + '?text=' + encodeURIComponent(txt), '_blank', 'noopener');
 };
 
+/* ═══ CANCELLO-MODULO ═══ [07-dic · PROGRAMMATRICE · #120 · Alberto 19:49 «o è giusto o non passa oltre» · 19:50 «la data al formato cileno»]
+   Questo blocco è IDENTICO in unete.html e lista_enrolar.html (lo smoke lo confronta). Le regole del celular sono quelle di TEL_OK/telE164/TEL_MSG,
+   una sola fonte: qui non si riscrivono. La regola dei 18 anni è `anni()`, la stessa di prima. PG resta la guardia finale.
+   · il celular si controlla mentre si scrive (rosso solo quando ha la lunghezza piena del paese ed è sbagliato) e all'uscita dal campo
+     (rosso anche se è corto); cambiando paese si rivaluta subito. Finché non è giusto, tutto il resto del modulo (#fResto) è spento.
+   · la data è día · mes · año (mesi in parole, anni da quest'anno − 18 al 1900, calcolati qui). Il valore che parte resta ISO aaaa-mm-gg
+     in `fecha_nacimiento`. Un pezzo mancante, una data impossibile o meno di 18 anni ⇒ il bottone resta spento (gli ultimi due col messaggio). */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+/* la lunghezza piena del paese, DEDOTTA dalla regola di TEL_OK (la più lunga che la regola accetta), non scritta a mano */
+function telMax(pre) { const re = TEL_OK[pre]; let m = 0; if (re) for (let n = 1; n <= 16; n++) if (re.test('9'.repeat(n))) m = n; return m; }
+/* 'ok' | 'vuoto' | 'corto' (si sta ancora scrivendo) | 'mal' (lunghezza piena, o più, e sbagliato) */
+function telStato(pre, raw) {
+  if (telE164(pre, raw)) return 'ok';
+  const d = String(raw || '').replace(/[^0-9]/g, ''), max = telMax(pre);
+  if (!d) return 'vuoto';
+  const eff = d.startsWith(pre) && d.length > max ? d.slice(pre.length) : d;   // il prefisso scritto anche nel numero non conta nella lunghezza
+  return eff.length >= max ? 'mal' : 'corto';
+}
+/* '' (manca un pezzo) | null (data che non esiste) | 'aaaa-mm-gg' */
+function fechaIso(d, m, a) {
+  if (!d || !m || !a) return '';
+  const D = Number(d), M = Number(m), A = Number(a);
+  const t = new Date(Date.UTC(A, M - 1, D));
+  if (!(D >= 1 && M >= 1 && M <= 12 && A >= 1900) || t.getUTCFullYear() !== A || t.getUTCMonth() !== M - 1 || t.getUTCDate() !== D) return null;
+  return String(A).padStart(4, '0') + '-' + String(M).padStart(2, '0') + '-' + String(D).padStart(2, '0');
+}
+function fechaNac() { return fechaIso($('fNacD').value, $('fNacM').value, $('fNacA').value); }
+function fechaStato() { const f = fechaNac(); if (f === '') return 'vuoto'; if (f === null || f > oggiIso()) return 'imposible'; if (anni(f) < 18) return 'menor'; return 'ok'; }
+function riempiFecha() {
+  const anno = new Date().getFullYear();
+  let h = '<option value="">Día</option>'; for (let d = 1; d <= 31; d++) h += '<option value="' + d + '">' + d + '</option>'; $('fNacD').innerHTML = h;
+  h = '<option value="">Mes</option>'; MESES.forEach((n, i) => { h += '<option value="' + (i + 1) + '">' + n + '</option>'; }); $('fNacM').innerHTML = h;
+  h = '<option value="">Año</option>'; for (let a = anno - 18; a >= 1900; a--) h += '<option value="' + a + '">' + a + '</option>'; $('fNacA').innerHTML = h;
+}
+function cancello(modo) {
+  const pre = $('fPre').value, st = telStato(pre, $('fTel').value);
+  const rosso = st === 'mal' || (modo === 'esce' && st === 'corto');
+  $('fTel').classList.toggle('mal', rosso);
+  $('fTelErr').textContent = rosso ? telMsg(MSG.telefono_forma, pre) : '';
+  const telOk = st === 'ok';
+  $('fResto').classList.toggle('spento', !telOk);
+  $('fResto').querySelectorAll('input,select,textarea,button').forEach(el => { el.disabled = !telOk; });
+  const fs = fechaStato();
+  $('fNacErr').textContent = fs === 'imposible' ? MSG.fecha_imposible : fs === 'menor' ? MSG.menor_de_edad : '';
+  $('bManda').disabled = !(telOk && fs === 'ok');
+  return { tel: st, fecha: fs };
+}
+$('fTel').addEventListener('input', () => cancello('scrive'));
+$('fTel').addEventListener('blur', () => cancello('esce'));
+$('fPre').addEventListener('change', () => cancello('esce'));
+['fNacD', 'fNacM', 'fNacA'].forEach(x => $(x).addEventListener('change', () => cancello('esce')));
+/* ═══ FINE CANCELLO-MODULO ═══ */
+
 /* ═══ AVVIO ═══ */
 $('tLoc').textContent = LOCAL;
+riempiFecha(); cancello('scrive');   // [#120 · 19:49-19:50] il modulo nasce spento finché il celular non è giusto
 $('fAviso').innerHTML = AVISO;
 $('fAvisoOf').innerHTML = AVISO_OF;
 $('fAvisoPr').innerHTML = AVISO_PR;
