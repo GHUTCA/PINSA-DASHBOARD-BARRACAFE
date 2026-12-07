@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.95</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.96</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -2568,6 +2568,28 @@ function cpOn() { return !DEMO && salLocale('cuentas_pasadas_on'); }
    chiesto dal garzón, confermato da un JL e mai consumato (`fam_confirmada`: peticion_id · jl · para · motivo). Il código l'ha già verificato il nace: qui non si
    chiede, si manda `peticion_id` e il bordo ricontrolla in PG. Per chi e il perché partono da quelli della petición, e il JL li può cambiare. Senza il campo
    (leva spenta, o bordo vecchio) ⇒ la card di ieri, código compreso, byte per byte nel payload. */
+/* [07-dic · jl v0.6.96 · PROGRAMMATRICE #121 ②b · D-671 «nocobrado lo può scegliere il JL ma va avvisato Ale»] «NO COBRADO»: un conto di ieri servito e mai
+   pagato si chiude come PERDITA (il consumo resta scritto), non sparisce come con «Anular». Solo senza pagos, col perché (≥ 8) e il PIN del JL della sessione.
+   Il bordo avvisa il gruppo di amministrazione (dove c'è Ale) dopo il fatto; se non può, la risposta dice `aviso: 'sin_canal'` e il vetro lo scrive.
+   Leva `cp_nocobro_on` (/salud, elenco di locali, nasce ""): spenta ⇒ il bottone non c'è e niente cambia. */
+function cpNocobroOn() { return cpOn() && salLocale('cp_nocobro_on'); }
+function cpNocobroHtml(c) {
+  return '<p style="font-size:13px;margin:6px 0 4px">La cuenta de la mesa ' + esc(c.mesa) + ' (' + pesos(c.consumo || 0) + ') se cierra como <b>no cobrada</b>: queda escrita como pérdida y se avisa a administración. Solo si de verdad no se pudo cobrar.</p>' +
+    '<input id="cpMot" placeholder="Por qué no se cobró (mínimo 8 letras)" autocomplete="off" maxlength="160" value="' + esc(CP.mot) + '" oninput="CP.mot=this.value" class="cpIn">' +
+    '<div class="fila2"><button class="azione" style="margin-top:6px" data-a="cpNo">Volver</button><button class="azione oro" style="margin-top:6px" data-a="cpSi"' + (CP.invio ? ' disabled' : '') + '>' + (CP.invio ? '…' : 'Cerrar como no cobrada') + '</button></div></div>';
+}
+async function cpNocobra(c, id) {
+  if (String(CP.mot || '').trim().length < 8) { CP.msg = '⚠️ ' + CP_ERR.motivo_corto; jlPinta(true); return; }
+  var k = id + ':nocobro';
+  if (!CP.uid[k]) CP.uid[k] = 'cpn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);   // la chiave dal lato che ripete
+  CP.invio = true; CP.msg = ''; jlPinta(true); var r = null;
+  try { r = await cjPost({ verbo: 'nocobro_conto_pasado', pin_jl: SES.pin, conto_id: id, motivo: String(CP.mot).trim(), uid_gesto: CP.uid[k] }); } catch (e) { r = null; }
+  CP.invio = false;
+  if (r && r.ok) { CP.msg = '✓ Mesa ' + c.mesa + ' del ' + (c.dia || '') + ': cerrada como no cobrada · ' + (r.aviso === 'sin_canal' ? '⚠️ administración NO fue avisada: avísale tú' : 'se avisa a administración');
+    CP.chiusi[id] = Date.now(); CP.sel = null; CP.modo = 'fam'; CP.mot = ''; CP.ts = 0; }
+  else CP.msg = '⚠️ ' + (r ? (r.mensaje || CP_ERR[r.error] || r.error || 'No se pudo') : 'No llegó al sistema: vuelve a tocar, no se cierra dos veces');
+  jlPinta(true);
+}
 function cpFamC(c) { var f = c && !c.prueba && c.fam_confirmada; return f && f.peticion_id ? f : null; }
 async function cpCarga() {
   if (CP.volo) return; CP.volo = true;
@@ -2592,10 +2614,12 @@ function cpCard() {
       '<small>' + esc(c.dia || '') + (c.mesero ? ' · ' + esc(c.mesero) : '') + ((+c.pagato || 0) > 0 ? ' · falta ' + pesos(+c.resta || 0) : '') + '</small></span><span class="st num">' + pesos(c.consumo || 0) + '</span></div>';   /* [v0.6.64] il resta dopo un pago parziale */
     if (!sel) { h += '<div class="fila2">' + (!c.prueba && cpCobroOn() ? '<button class="azione oro" style="margin-top:4px" data-a="cpPago" data-k="' + esc(id) + '">Registrar pago</button>' +
       ((+c.pagato || 0) === 0 ? '<button class="azione" style="margin-top:4px" data-a="cpAnula" data-k="' + esc(id) + '">Anular (duplicado)</button>' : '') : '') +   /* [v0.6.64] */
+      (!c.prueba && cpNocobroOn() && (+c.pagato || 0) === 0 ? '<button class="azione" style="margin-top:4px" data-a="cpNocobro" data-k="' + esc(id) + '">No cobrado</button>' : '') +   /* [v0.6.96 · #121 ②b] */
       '<button class="azione" style="margin-top:4px" data-a="cpAbre" data-k="' + esc(id) + '">' + (c.prueba ? 'Cerrar prueba' : cpFamC(c) ? 'Cerrar FAM confirmada' : 'Cerrar como FAM') + '</button></div>' +
       (cpFamC(c) ? '<p style="font-size:12px;margin:2px 0 0">FAM confirmada por ' + esc(cpFamC(c).jl || 'el JL') + (cpFamC(c).para ? ' · para ' + esc(cpFamC(c).para) : '') + ': falta solo cerrarla.</p>' : '') + '</div>'; return; }
     if (CP.modo === 'pago' && !c.prueba) { h += cpPagoHtml(c); return; }   /* [v0.6.64] */
     if (CP.modo === 'anula' && !c.prueba) { h += cpAnulaHtml(c); return; }
+    if (CP.modo === 'nocobro' && !c.prueba && cpNocobroOn()) { h += cpNocobroHtml(c); return; }   /* [v0.6.96 · #121 ②b] */
     /* [v0.6.63 · ⚙️ ARQ 21:34 «cerrar_prueba esiste già»] la prova si chiude col PIN del JL e basta: il bordo (`famContoPasadoValida`, vivo 85c1f73) con
        `prueba:true` non chiede né per chi, né il motivo, né il código FAM, e risponde `no_es_prueba` se la mesa non è 995-999. Niente pago, niente FAM. */
     if (c.prueba) { h += '<p style="font-size:13px;margin:6px 0 4px">Mesa de prueba: se cierra sin pago y sin FAM, firmada con tu PIN.</p>' +
@@ -2607,7 +2631,7 @@ function cpCard() {
       '<input id="cpMot" placeholder="Motivo (mínimo 8 letras)" autocomplete="off" value="' + esc(CP.mot) + '" oninput="CP.mot=this.value" class="cpIn">' +
       (fcC ? '' : '<input id="cpCod" type="password" placeholder="Código FAM" autocomplete="off" data-1p-ignore data-lpignore="true" value="' + esc(CP.cod) + '" oninput="CP.cod=this.value" class="cpIn">') +
       '<div class="fila2"><button class="azione" style="margin-top:6px" data-a="cpNo">Volver</button><button class="azione oro" style="margin-top:6px" data-a="cpSi"' + (CP.invio ? ' disabled' : '') + '>' + (CP.invio ? '…' : (fcC ? 'Cerrar FAM confirmada · ' : 'Cerrar como FAM · ') + pesos(c.consumo || 0)) + '</button></div></div>'; });
-  return h + '<p style="font-size:11px;color:var(--ink3);margin-top:6px">Una cuenta a la vez. ' + (cpCobroOn() ? '«Registrar pago» anota un pago con tarjeta, Mercado Pago, Fintoc o transferencia que ya pasó (con su voucher y su hora). «Anular» es solo para una cuenta duplicada. ' : '') + '«Cerrar como FAM» la cierra en $0: lo consumido queda escrito, sin boleta ni propina.</p></div>';
+  return h + '<p style="font-size:11px;color:var(--ink3);margin-top:6px">Una cuenta a la vez. ' + (cpCobroOn() ? '«Registrar pago» anota un pago con tarjeta, Mercado Pago, Fintoc o transferencia que ya pasó (con su voucher y su hora). «Anular» es solo para una cuenta duplicada. ' : '') + (cpNocobroOn() ? '«No cobrado» cierra una cuenta que no se pudo cobrar: queda como pérdida y se avisa a administración. ' : '') + '«Cerrar como FAM» la cierra en $0: lo consumido queda escrito, sin boleta ni propina.</p></div>';
 }
 function cpPagoHtml(c) {
   var r = +c.resta || 0, m = cpNum(CP.monto), p = cpNum(CP.prop) || 0, ot = cpOtro();
@@ -2679,6 +2703,7 @@ async function cpCierra() {
   var id = CP.sel; if (!id || CP.invio || CP.chiusi[id]) return;   // [v0.6.34] mai due volte lo stesso conto da questo telefono
   var c = ((CP.r && CP.r.cuentas) || []).filter(function (x) { return String(x.conto_id) === id; })[0]; if (!c) { CP.sel = null; jlPinta(true); return; }
   if (!c.prueba && (CP.modo === 'pago' || CP.modo === 'anula')) { cpCobra(c, id); return; }   /* [v0.6.64] */
+  if (!c.prueba && CP.modo === 'nocobro') { if (cpNocobroOn()) cpNocobra(c, id); return; }   /* [v0.6.96 · #121 ②b] mai una FAM per sbaglio da questo modo */
   if (!c.prueba) {   /* [v0.6.63] la prova: solo il PIN */
   if (!CP.para) { CP.msg = '⚠️ Elige para quién es.'; jlPinta(true); return; }
   if (String(CP.mot || '').trim().length < 8) { CP.msg = '⚠️ ' + CP_ERR.motivo_corto; jlPinta(true); return; }
@@ -3732,6 +3757,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
     CP.sel = _cp; CP.modo = 'pago'; CP.medio = ''; CP.monto = _cc ? String(+_cc.resta || 0) : ''; CP.prop = ''; CP.vou = ''; CP.hora = ''; CP.conf = false; CP.otro = false; CP.mot = ''; CP.msg = ''; jlPinta(true); }
   else if (a === 'cpOtro') { CP.otro = !CP.otro; if (!CP.otro && CP.medio === 'efectivo') CP.medio = ''; CP.conf = false; CP.msg = ''; jlPinta(true); }   // [v0.6.82] spenta la casilla, l'efectivo esce   // [v0.6.81] «Otro monto» su un conto di ieri
   else if (a === 'cpAnula') { CP.sel = el.getAttribute('data-k'); CP.modo = 'anula'; CP.mot = ''; CP.msg = ''; jlPinta(true); }   // [v0.6.64]
+  else if (a === 'cpNocobro') { CP.sel = el.getAttribute('data-k'); CP.modo = 'nocobro'; CP.mot = ''; CP.msg = ''; jlPinta(true); }   // [v0.6.96 · #121 ②b]
   else if (a === 'cpMedio') { CP.medio = el.getAttribute('data-k'); jlPinta(true); }
   else if (a === 'cpRev') { cpRevisa(); }
   else if (a === 'cpCorr') { CP.conf = false; jlPinta(true); }

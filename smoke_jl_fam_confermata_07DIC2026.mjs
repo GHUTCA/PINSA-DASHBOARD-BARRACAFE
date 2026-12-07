@@ -10,7 +10,7 @@ const mondo = (leve) => {
   const inviati = [];
   const f = new Function('salLocale', 'cjPost', 'el', [varSrc('CP'), varSrc('CP_PARA'), varSrc('CP_ERR'), 'var DEMO = false, SES = { pin: "1234" };',
     'function esc(x){return String(x==null?"":x)} function pesos(n){return "$"+n} function jlPinta(){} function cpPagoHtml(){return ""} function cpAnulaHtml(){return ""} function cpCobra(){}',
-    fnSrc('cpOn'), fnSrc('cpCobroOn'), fnSrc('cpFamC'), fnSrc('cpCard'), fnSrc('cpCierra'),
+    fnSrc('cpOn'), fnSrc('cpCobroOn'), (src.includes('function cpNocobroOn(') ? fnSrc('cpNocobroOn') + fnSrc('cpNocobroHtml') + fnSrc('cpNocobra') : ''), fnSrc('cpFamC'), fnSrc('cpCard'), fnSrc('cpCierra'),
     'function apri(){ ' + abre + ' }', 'return { CP: CP, cpCard: cpCard, cpCierra: cpCierra, apri: apri };'].join('\n'));
   const el = { k: '', getAttribute: () => el.k };
   const M = f((k) => leve.indexOf(k) >= 0, async (b) => { inviati.push(b); return { ok: true }; }, el);
@@ -49,6 +49,6 @@ ok('una prova resta «Cerrar prueba» anche con il campo', /Cerrar prueba/.test(
 w = mondo(['cuentas_pasadas_on']); w.M.CP.r = { ok: true, cuentas: [Object.assign({}, CONF, { fam_confirmada: Object.assign({}, CONF.fam_confirmada, { para: '' }) })] }; w.M.CP.ts = Date.now();
 w.el.k = 'c121'; w.M.apri(); await w.M.cpCierra();
 ok('para vuoto nella petición: «Elige para quién», nessun invio', w.inviati.length === 0 && /Elige para quién/.test(w.M.CP.msg), w.M.CP.msg);
-ok('la versione del vetro è v0.6.95', /id="ver">jl v0\.6\.95</.test(src));
+ok('la versione del vetro è v0.6.95 o dopo', /id="ver">jl v0\.6\.(9[5-9]|1\d\d)</.test(src));
 console.log(v + ' verdi · ' + r + ' rossi');
 process.exit(r ? 1 : 0);
