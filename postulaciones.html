@@ -9,7 +9,8 @@
 <!-- [07-dic · PROGRAMMATRICE · #120 · D-640 «tu ti proponi, ma BKS decide»] POSTULACIONES: chi decide accetta o rifiuta con un tocco.
      · Entra col PIN del JL (lo stesso campo di lista_enrolar). Il PIN vive solo in memoria; il BORDO lo verifica e decide chi può
        (MIEMBRO_DECIDE_SIGLAS). Mai un campo «chi sono» dalla pagina.
-     · POST /miembro/postulaciones/<LOCAL> · {pin_jl, op:'lista'} ⇒ {ok, postulaciones:[{id,nombre,edad,creado_en,via,celular_fin,estado}]}
+     · POST /miembro/postulaciones/<LOCAL> · {pin_jl, op:'lista'} ⇒ {ok, postulaciones:[{id,nombre,edad,creado_en,via,celular_fin,estado,recomendacion,recomendada_por,recomendada_en}]}
+     · [D-672] la NOTA di raccomandazione della host (chi e quando) si vede sotto il nome, in evidenza. Decidono solo le sigle di MIEMBRO_DECIDE_SIGLAS.
        · {pin_jl, op:'decide', id, decision:'aceptado'|'rechazado', uid} ⇒ {ok, esito, id} | {ok:false, error}.
      · Il tocco conia l'uid UNA volta (il lato che ripete conia la chiave): ogni ritento della stessa decisione riusa lo stesso uid.
      · Nessuna schermata aspetta la rete (N1): la riga sparisce subito, e torna con la frase dell'errore se il bordo dice di no.
@@ -51,6 +52,8 @@
   .card{padding:14px;border-radius:18px;background:var(--vetro);border:1px solid var(--filo);margin-bottom:12px}
   .card .nom{font-size:18px;font-weight:760;letter-spacing:-.01em}
   .card .meta{font-size:12.5px;color:var(--ink3);margin:3px 0 12px}
+  .card .reco{background:rgba(224,169,74,.10);border:1px solid rgba(224,169,74,.40);border-radius:12px;padding:9px 11px;margin:2px 0 12px;font-size:14px;color:var(--ink);line-height:1.4}
+  .card .reco .quien{display:block;font-size:11.5px;color:var(--oro);font-weight:700;margin-bottom:3px}
   .card .cerr{color:var(--urge);font-size:12.5px;font-weight:650;margin:-6px 0 10px}
   .dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .si{background:linear-gradient(180deg,#7be3b0,var(--ok));color:#06281a;border:none;border-radius:16px;font-weight:800;font-size:17px;padding:16px 8px}
@@ -92,7 +95,7 @@
     <div class="e">🎟</div><b>Postulaciones todavía no está abierta</b><span>Todavía no se puede decidir desde aquí.</span>
   </section>
 
-  <div class="foot"><span id="ver">postulaciones v0.1.0 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
+  <div class="foot"><span id="ver">postulaciones v0.1.1 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
 </div>
 <div id="toast" class="toast hide"></div>
 
@@ -146,7 +149,7 @@ async function finto(b) {
     const h = Date.now();
     FINTO.filas = [
       { id: 'mdemo00000001', nombre: 'Camila Rojas', edad: 27, creado_en: new Date(h - 40 * 60000).toISOString(), via: 'auto', celular_fin: '412', estado: 'propuesto' },
-      { id: 'mdemo00000002', nombre: 'Diego Fuentes', edad: 34, creado_en: new Date(h - 3 * 3600000).toISOString(), via: 'host', celular_fin: '087', estado: 'propuesto' },
+      { id: 'mdemo00000002', nombre: 'Diego Fuentes', edad: 34, creado_en: new Date(h - 3 * 3600000).toISOString(), via: 'host', celular_fin: '087', estado: 'propuesto', recomendacion: 'Viene todos los viernes con amigos, siempre buena onda con el equipo.', recomendada_por: 'host:Camila', recomendada_en: new Date(h - 3 * 3600000).toISOString() },
       { id: 'mdemo00000003', nombre: 'Valentina Soto', edad: 22, creado_en: new Date(h - 26 * 3600000).toISOString(), via: 'auto', celular_fin: '530', estado: 'propuesto' },
     ];
   }
@@ -200,6 +203,13 @@ function dataCorta(iso) {
   const p = n => String(n).padStart(2, '0');
   return p(d.getDate()) + '-' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
+/* [D-672] chi ha lasciato la nota: `jl:<sigla>` ⇒ la sigla · `host:<nombre>` ⇒ il nome; e quando */
+function quienNota(p) { const s = String(p || ''); const i = s.indexOf(':'); return (i >= 0 ? s.slice(i + 1) : s).trim(); }
+function notaHtml(f) {
+  const n = String(f.recomendacion || '').trim(); if (!n) return '';
+  const q = quienNota(f.recomendada_por), d = dataCorta(f.recomendada_en);
+  return '<div class="reco"><span class="quien">💬 Recomendada' + (q ? ' por ' + esc(q) : '') + (d ? ' · ' + esc(d) : '') + '</span>' + esc(n) + '</div>';
+}
 const VIA = { auto: 'desde su teléfono', host: 'en el local' };
 function pinta() {
   const n = ST.filas.length;
@@ -207,7 +217,7 @@ function pinta() {
   if (!n) { $('lFilas').innerHTML = ST.cargando ? '' : '<div class="vacio">No hay postulaciones por decidir.</div>'; return; }
   $('lFilas').innerHTML = ST.filas.map(f => {
     const meta = [f.edad != null ? f.edad + ' años' : '', dataCorta(f.creado_en), f.celular_fin ? 'celular ···' + f.celular_fin : '', VIA[f.via] || ''].filter(Boolean).join(' · ');
-    return '<div class="card" data-id="' + esc(f.id) + '"><div class="nom">' + esc(f.nombre) + '</div><div class="meta">' + esc(meta) + '</div>' +
+    return '<div class="card" data-id="' + esc(f.id) + '"><div class="nom">' + esc(f.nombre) + '</div><div class="meta">' + esc(meta) + '</div>' + notaHtml(f) +
       (f.err ? '<div class="cerr">' + esc(f.err) + '</div>' : '') +
       '<div class="dos"><button class="si" data-d="aceptado">Aceptar</button><button class="no" data-d="rechazado">Rechazar</button></div></div>';
   }).join('');

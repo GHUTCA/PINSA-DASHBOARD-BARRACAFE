@@ -107,6 +107,9 @@
       <span id="fAviso"></span></label>
     <label class="aviso"><input type="checkbox" id="fOf"><span id="fAvisoOf"></span></label>
     <label class="aviso hide" id="lPr"><input type="checkbox" id="fPr"><span id="fAvisoPr"></span></label>
+    <!-- [07-dic · #120 · D-672] la nota di raccomandazione della host: facoltativa, la vede chi decide in «Postulaciones» -->
+    <div class="f"><label class="lbl" for="fReco">¿La recomiendas? <i>· deja una nota para quien decide (opcional)</i></label>
+      <textarea id="fReco" class="inp" rows="2" maxlength="280" autocomplete="off" placeholder="Ej.: viene seguido, buena onda con el equipo"></textarea></div>
     <div class="err" id="fErr"></div>
     <button class="vb pieno" id="bManda">Agregar a La Lista</button>
     <button class="vb sec" id="bLimpia">Borrar y empezar de nuevo</button>
@@ -151,7 +154,7 @@
     <div class="e">🎟</div><b>La Lista abre muy pronto</b><span>Todavía no se puede agregar gente desde aquí.</span>
   </section>
 
-  <div class="foot"><span id="ver">lista_enrolar v0.2.8 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
+  <div class="foot"><span id="ver">lista_enrolar v0.2.9 · 07dic · ramo</span><button id="bSalir" class="hide">Salir</button></div>
 </div>
 
 <script>
@@ -213,6 +216,7 @@ const MSG = {
   pin_jl_invalido: 'Ese PIN no vale. Entra de nuevo.', pin_jl_requerido: 'Falta tu PIN. Entra de nuevo.',
   pin_jl_bloqueado: 'Tu PIN quedó bloqueado por unos minutos. Pide ayuda al JL.', pin_jl_bloqueado_apparecchio: 'Este teléfono quedó bloqueado por unos minutos.',
   red: 'Sin conexión. Los datos siguen aquí: toca «Agregar a La Lista» otra vez.',
+  recomendacion_larga: 'La nota es muy larga: máximo 280 letras.', recomendacion_forma: 'Revisa la nota.',
 };
 const ERR_NOSTRI = ['uid_forma', 'uid_riusato', 'via_forma', 'enrolado_vuoto', 'persona_ignota', 'local_vuoto'];
 
@@ -291,12 +295,12 @@ function chiSono(body) {
 }
 
 /* ═══ MODULO ═══ */
-function svuota() { ['fNom', 'fTel', 'fNac', 'fMail'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fErr').textContent = ''; ST.uid = nuovoUid(); }
+function svuota() { ['fNom', 'fTel', 'fNac', 'fMail', 'fReco'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fPr').checked = false; $('fErr').textContent = ''; ST.uid = nuovoUid(); }
 function apriModulo() { svuota(); $('tQuien').textContent = ST.quien; mostra('vForm'); }
 $('bLimpia').onclick = svuota;
 $('bOtro').onclick = () => { ST.ultimo = null; apriModulo(); };
 /* un campo cambiato dopo un rifiuto ⇒ è un dato diverso: uid nuovo, altrimenti PG risponde uid_riusato */
-['fNom', 'fTel', 'fNac', 'fMail', 'fPre'].forEach(x => $(x).addEventListener('input', () => { if (ST.uidUsato) { ST.uid = nuovoUid(); ST.uidUsato = false; } }));
+['fNom', 'fTel', 'fNac', 'fMail', 'fPre', 'fReco'].forEach(x => $(x).addEventListener('input', () => { if (ST.uidUsato) { ST.uid = nuovoUid(); ST.uidUsato = false; } }));
 
 $('bManda').onclick = async () => {
   if (ST.vuelo) return;
@@ -312,12 +316,14 @@ $('bManda').onclick = async () => {
   if (anni(nac) < 18) { $('fErr').textContent = MSG.menor_de_edad; return; }
   if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) { $('fErr').textContent = MSG.correo_forma; return; }
   if (!$('fOk').checked) { $('fErr').textContent = MSG.consenso_vuoto; return; }
-  const body = { uid: ST.uid, nombre: nombre, telefono: tel, correo: mail, fecha_nacimiento: nac, consenso: CONSENSO, ...($('fOf').checked ? { consenso_ofertas: CONSENSO_OF } : {}), ...($('fPr').checked ? { consenso_proyectos: CONSENSO_PR } : {})   /* non spuntata = campo ASSENTE = «no» (⚙️ «IL SECONDO CONSENSO PASSA DAL BORDO») */ };
+  const reco = $('fReco').value.replace(/s+/g, ' ').trim();   // [D-672] vuota ⇒ il campo non si manda
+  if (reco.length > 280) { $('fErr').textContent = MSG.recomendacion_larga; return; }
+  const body = { uid: ST.uid, ...(reco ? { recomendacion: reco } : {}), nombre: nombre, telefono: tel, correo: mail, fecha_nacimiento: nac, consenso: CONSENSO, ...($('fOf').checked ? { consenso_ofertas: CONSENSO_OF } : {}), ...($('fPr').checked ? { consenso_proyectos: CONSENSO_PR } : {})   /* non spuntata = campo ASSENTE = «no» (⚙️ «IL SECONDO CONSENSO PASSA DAL BORDO») */ };
   chiSono(body);
   ST.vuelo = true; $('bManda').disabled = true; $('bManda').textContent = 'Guardando…';
   const r = await post('/miembro/' + encodeURIComponent(LOCAL), body);
   ST.vuelo = false; $('bManda').disabled = false; $('bManda').textContent = 'Agregar a La Lista';
-  if (r && r.ok === true && r.id) { esito(r, tel); return; }
+  if (r && r.ok === true && r.id) { r._conNota = !!reco; esito(r, tel); return; }
   const e = (r && r.error) || 'red';
   if (e === 'ruta_apagada') { mostra('vPronto'); return; }
   if (/^(sesion_invalida|pin_jl_)/.test(e)) { esci(); $('entErr').textContent = MSG[e] || MSG.pin_jl_invalido; return; }
@@ -372,7 +378,7 @@ function qrLib() {
     s.onload = () => typeof qrcode === 'function' ? ok(qrcode) : ko(new Error('qr')); s.onerror = () => ko(new Error('qr')); document.head.appendChild(s); });
 }
 /* ✏️ [07-dic · PROGRAMMATRICE · #120 · D-640] l'esito dipende da `estado` della risposta: 'propuesto' (leva MIEMBRO_HOST_PROPONE_ON) ⇒
-   «Postulación registrada: queda en espera de aprobación» (D-670: il default del bordo), SENZA il link della carta, il QR e il WhatsApp (non è ancora socio) · 'aceptado' o una
+   «Queda en espera de aprobación» (D-672: la host registra sempre propuesto), SENZA il link della carta, il QR e il WhatsApp (non è ancora socio) · 'aceptado' o una
    risposta SENZA `estado` (il bordo di prima) ⇒ l'esito di sempre. Un valore sconosciuto vale come 'propuesto' (il verso sicuro: mai un
    «ya es parte» non confermato). */
 function esitoPropuesto(r) { return !!r && Object.prototype.hasOwnProperty.call(r, 'estado') && r.estado !== 'aceptado'; }
@@ -381,8 +387,8 @@ async function esito(r, tel) {
   $('okSub').textContent = 'Que escanee este código con su cámara: así entra a la carta con su precio.';
   if (esitoPropuesto(r)) {
     ST.ultimo = null;
-    $('okTit').textContent = 'Postulación registrada: queda en espera de aprobación';   // [D-670]
-    $('okSub').textContent = (r.nombre ? r.nombre + ' todavía' : 'Todavía') + ' no tiene precio de La Lista. Cuando Backstage acepte la postulación, ya es parte.';
+    $('okTit').textContent = 'Queda en espera de aprobación';   // [D-672]
+    $('okSub').textContent = (r.nombre ? r.nombre + ' todavía' : 'Todavía') + ' no tiene precio de La Lista. Cuando Backstage acepte la postulación, ya es parte.' + (r._conNota ? ' Tu nota quedó con la postulación.' : '');
     ['okQr', 'okLink', 'bWa'].forEach(x => $(x).classList.add('hide'));
     svuota(); mostra('vOk'); return;
   }
