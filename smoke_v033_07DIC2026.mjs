@@ -108,7 +108,7 @@ function T4(mut) {
   const css = (h.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
   const leggibile = h.replace(/<style>[\s\S]*?<\/style>/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[\s;{}])\/\/[^\n]*/g, '$1');
   const esito = /<label class="lbl" for="ePin">Tu PIN<\/label>/.test(h) && /class="f pinbox"/.test(h) && !/jefe de local|\bJL\b/i.test(leggibile)
-    && /#ePin\{[^}]*text-align:center/.test(css) && /\.pinbox\{[^}]*margin-left:auto;margin-right:auto/.test(css) && /postulaciones v0\.1\.2 · 07dic · ramo/.test(h);
+    && /#ePin\{[^}]*text-align:center/.test(css) && /\.pinbox\{[^}]*margin-left:auto;margin-right:auto/.test(css) && /postulaciones v0.1.3 · 07dic · ramo/.test(h);
   return { ok: esito };
 }
 for (const [mut, nome] of [[null, 'T4 intatto'], [['for="ePin">Tu PIN</label>', 'for="ePin">PIN de Jefe de Local</label>'], 'T4 · mutante «PIN de Jefe de Local» ucciso'], [['#ePin{text-align:center;', '#ePin{'], 'T4 · mutante «cifre non centrate» ucciso']]) {
