@@ -117,6 +117,6 @@ for (const [mut, nome] of [[null, 'T4 intatto'], [['for="ePin">Tu PIN</label>', 
 const E = fs.readFileSync(path.join(ROOT, 'lista_enrolar.html'), 'utf8');
 ok('T3 · «Agregar a La Lista» e «Guardando» non ci sono più in lista_enrolar', !/Agregar a La Lista|Guardando/.test(E));
 ok('T2 · in lista_enrolar nessun cammino porta più a vPronto (la sezione resta, muta)', !/mostra\('vPronto'\)/.test(E));
-ok('ver: unete v0.3.3 · lista_enrolar v0.2.13', /unete v0\.3\.3 · 07dic · ramo/.test(fs.readFileSync(path.join(ROOT, 'unete.html'), 'utf8')) && /lista_enrolar v0\.2\.13 · 07dic · ramo/.test(E));
+ok('ver: unete v0.3.4 · lista_enrolar v0.2.13', /unete v0.3.4 · 07dic · ramo/.test(fs.readFileSync(path.join(ROOT, 'unete.html'), 'utf8')) && /lista_enrolar v0\.2\.13 · 07dic · ramo/.test(E));
 console.log(v + ' verdi · ' + r + ' rossi');
 process.exit(r ? 1 : 0);
