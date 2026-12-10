@@ -10,7 +10,7 @@
        El cerebro es pinsita.ale_luz (PG). ESTA PÁGINA NO CALCULA NI ESCRIBE UNA CIFRA: muestra `texto` tal cual.
      Leva: LUZ_V1_ON en el borde (nace ""): apagada ⇒ 404 leva_spenta ⇒ «Esta sección aún no está encendida».
      N1/N4: cada respuesta se guarda en el teléfono con su hora; al tocar se dibuja la guardada con su edad, la red llega detrás.
-     Voz: webkitSpeechRecognition (Safari iOS, es-CL). Sin voz, se escribe. Lista cerrada: el borde reconoce la pregunta, nadie la inventa.
+     Voz: (webkit)SpeechRecognition (Safari iOS, Chrome Android), es-CL → es-419 → es; cada error se dice en el chat (v0.1.2). Sin voz, se escribe. Lista cerrada: el borde reconoce la pregunta, nadie la inventa.
      ?demo=1 = respuestas fijas de ejemplo, marcadas DEMO; no llama al borde. -->
 <html lang="es">
 <head>
@@ -65,7 +65,7 @@ footer{font-size:12px;color:var(--mute);margin:18px 2px}
   <div class="chat" id="chat"></div>
 </div>
 <footer>LUZ sólo lee: cada respuesta dice de dónde sale y a qué hora se leyó. «Verificado» = la fuente está completa · «Por confirmar» = falta algo, y lo dice · «No está en el sistema todavía» = no hay fuente: LUZ no inventa.
-  <br><span id="ver">ale v0.1.1 · 09-dic-2026</span></footer>
+  <br><span id="ver">ale v0.1.2 · 10-dic-2026</span></footer>
 </div>
 <div class="barra"><form id="f" autocomplete="off">
   <input id="q" maxlength="200" placeholder="¿Qué vendimos ayer?" enterkeyhint="send" aria-label="Tu pregunta">
@@ -188,20 +188,61 @@ document.addEventListener('click', function(ev){
 var inp = document.getElementById('q');
 document.getElementById('f').addEventListener('submit', function(ev){ ev.preventDefault(); var v = inp.value; inp.value = ''; inp.blur(); preguntar(v); });
 
-/* la voz: sólo si el navegador la tiene. El texto reconocido se pregunta tal cual; el borde decide si es de la lista. */
+/* la voz: sólo si el navegador la tiene. El borde decide si es de la lista.
+   v0.1.2 (10-dic, prueba en Android: «no me tomó el mensaje» sin ningún aviso): CADA final de la escucha dice algo.
+   · lo que entendió va a la casilla, se ve, y se envía solo en 1,5 s (si tocas la casilla, no se envía: lo corriges y lo mandas tú);
+   · cada error tiene su mensaje en el chat, donde estás mirando; terminar sin texto también («No te escuché…»);
+   · si el teléfono no tiene es-CL, prueba es-419 y luego es, sin que tengas que hacer nada. */
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 var mic = document.getElementById('mic');
+var VOZ_LENGUAS = ['es-CL', 'es-419', 'es'];
+var VOZ_MENSAJE = {
+  'not-allowed': 'El micrófono no tiene permiso en este navegador. Actívalo en los ajustes del sitio, o escribe la pregunta.',
+  'service-not-allowed': 'Este navegador no deja usar la voz aquí. Escribe la pregunta.',
+  'no-speech': 'No te escuché. Toca el micrófono y habla, o escribe la pregunta.',
+  'audio-capture': 'No encuentro el micrófono del teléfono. Escribe la pregunta.',
+  'network': 'La voz necesita internet y no hubo conexión. Inténtalo de nuevo o escribe la pregunta.',
+  'language-not-supported': 'Este teléfono no reconoce el español por voz. Escribe la pregunta.',
+  'aborted': 'Se cortó la escucha. Inténtalo de nuevo.',
+  'sin_texto': 'No te escuché. Toca el micrófono y habla, o escribe la pregunta.',
+  'no_enciende': 'No pude encender el micrófono. Escribe la pregunta.'
+};
+function avisoVoz(codigo){
+  pinta(burbuja(), { estado: 'error', texto: VOZ_MENSAJE[codigo] || ('La voz falló (' + codigo + '). Escribe la pregunta.') }, null, null);
+}
+var envioVoz = null;
+inp.addEventListener('input', function(){ if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; } });
+inp.addEventListener('focus', function(){ if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; } });
 if (SR) {
   mic.classList.remove('hidden');
-  var rec = null;
+  var rec = null, lengua = 0;
+  var escuchar = function(){
+    var texto = '', fallo = '', yoParo = false, otraLengua = false;
+    rec = new SR(); rec.lang = VOZ_LENGUAS[lengua]; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.yoParo = function(){ yoParo = true; };
+    mic.classList.add('on'); inp.placeholder = 'Te escucho…';
+    rec.onresult = function(e){ texto = e.results && e.results[0] && e.results[0][0] ? String(e.results[0][0].transcript || '').trim() : ''; };
+    rec.onerror = function(e){
+      fallo = (e && e.error) || 'desconocido';
+      if (fallo === 'language-not-supported' && lengua < VOZ_LENGUAS.length - 1) { lengua++; otraLengua = true; }
+    };
+    rec.onend = function(){
+      mic.classList.remove('on'); inp.placeholder = '¿Qué vendimos ayer?'; rec = null;
+      if (otraLengua) { escuchar(); return; }
+      if (texto) {
+        inp.value = texto;
+        if (envioVoz) clearTimeout(envioVoz);
+        envioVoz = setTimeout(function(){ envioVoz = null; if (inp.value.trim() === texto) { inp.value = ''; preguntar(texto); } }, 1500);
+        return;
+      }
+      if (yoParo && (!fallo || fallo === 'aborted')) return;   /* lo paraste tú: no es un error */
+      avisoVoz(fallo || 'sin_texto');
+    };
+    try { rec.start(); } catch (e) { mic.classList.remove('on'); inp.placeholder = '¿Qué vendimos ayer?'; rec = null; avisoVoz('no_enciende'); }
+  };
   mic.addEventListener('click', function(){
-    if (rec) { rec.stop(); return; }
-    rec = new SR(); rec.lang = 'es-CL'; rec.interimResults = false; rec.maxAlternatives = 1;
-    mic.classList.add('on');
-    rec.onresult = function(e){ var t = e.results && e.results[0] && e.results[0][0] ? e.results[0][0].transcript : ''; if (t) preguntar(t); };
-    rec.onerror = function(e){ if (e && e.error === 'not-allowed') { var a = document.getElementById('aviso'); a.textContent = 'El micrófono no tiene permiso: puedes escribir la pregunta.'; a.classList.remove('hidden'); } };
-    rec.onend = function(){ mic.classList.remove('on'); rec = null; };
-    try { rec.start(); } catch (e) { mic.classList.remove('on'); rec = null; }
+    if (rec) { rec.yoParo(); rec.stop(); return; }
+    escuchar();
   });
 }
 
