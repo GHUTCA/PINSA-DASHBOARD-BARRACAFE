@@ -16,6 +16,12 @@
      · Il telefono ricorda SOLO l'id del member (localStorage `pinsita_member_<LOCAL>`), per riaprire la carta: è una comodità, si può perdere (N4).
      · ?demo=1 → bordo finto, nessuna rete. A leva spenta (ruta_apagada) → «La Lista abre muy pronto».
      · Nessuna lettura né scrittura su Google.
+     · ✏️ [v0.3.8 · 11-dic · PROGRAMMATRICE #120 · D-704] «Agregar a Google Wallet»: il pulsante esiste SOLO se la risposta del bordo porta `wallet_url`
+       (POST /miembro/registro ⇒ la tessera «En espera» nella schermata dopo l'invio; GET /member ⇒ la tessera del socio in «¡Ya eres parte!»), e solo
+       nella forma https://pay.google.com/gp/v/save/<jwt>. Il link vive nella memoria della pagina, mai nel localStorage. Senza `wallet_url` (leva
+       WALLET_GOOGLE_ON spenta, bordo di prima) la pagina si vede identica a v0.3.7. ⚠️ Il pulsante è un SEGNAPOSTO dichiarato (nero, testo di Google
+       in spagnolo): l'artwork ufficiale del badge di Google va scaricato dalla pagina del brand di Google Wallet e messo al suo posto PRIMA della
+       richiesta di publishing access. ?demo=1&wallet=1 ⇒ un wallet_url finto per l'anteprima.
      · [07-dic · #120 · D-640 «tu ti proponi, ma BKS decide»] il celular è il primo campo, 18 anni con data obbligatoria, l'esito dice
        «Postulación recibida», MAI «ya eres parte», niente carta col prezzo. Riaprendo il link con l'id salvato: «en espera de aprobación» SUBITO (N1),
        poi GET /member/<LOCAL>?id=: se PG lo riconosce ⇒ «¡Ya eres parte!» con la carta.
@@ -117,6 +123,8 @@
   .ok .big{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:12px 0 6px}
   .ok .s{font-size:14px;color:var(--ink2);margin:0 auto 20px;max-width:320px}
   .tip{font-size:12px;color:var(--ink3);margin-top:16px;line-height:1.55}
+  /* [v0.3.8 · D-704] SEGNAPOSTO del badge ufficiale «Agregar a Google Wallet» (nero, pillola): si sostituisce con l'artwork di Google */
+  .gw{display:block;width:100%;max-width:320px;margin:14px auto 0;padding:14px 10px;border-radius:999px;background:#000;color:#fff;border:1px solid #747775;font-weight:600;font-size:15px;text-decoration:none;text-align:center}
   .foot{margin-top:26px;border-top:1px solid var(--filo);padding-top:12px;font-size:10px;color:var(--ink3);text-align:center}
 </style>
 </head>
@@ -189,6 +197,7 @@
     <div class="big" id="poTit"></div>
     <div class="s" id="poSub"></div>
     <div class="s" id="poNeu" style="margin-top:8px"></div>
+    <a class="gw hide" id="bWalletP" href="#" target="_blank" rel="noopener">Agregar a Google Wallet</a>
     <button class="vb sec" id="bOtroP" style="margin-top:6px">Postular a otra persona</button>
   </section>
 
@@ -199,6 +208,7 @@
     <div class="s" id="okSub">Ya puedes ver la carta de La Lista.</div>
     <a class="vb pieno" id="bCarta" href="#">Ver la carta</a>
     <a class="vb filo" id="bTarjeta" href="#" style="background:#1d1424;color:var(--oro);border:1px solid rgba(233,180,83,.45);margin-top:10px">Guardar mi tarjeta</a>
+    <a class="gw hide" id="bWalletO" href="#" target="_blank" rel="noopener">Agregar a Google Wallet</a>
     <div class="tip">Tu tarjeta es tu entrada a La Lista: agrégala a tu pantalla de inicio y muéstrala en la puerta.<br>Si la pierdes, pídela en el local.</div>
     <button class="vb sec" id="bOtro" style="margin-top:14px">Registrar a otra persona</button>
   </section>
@@ -209,7 +219,7 @@
     <div class="s">Todavía no puedes unirte desde aquí. Pregunta en el local.</div>
   </section>
 
-  <div class="foot"><span id="ver">unete v0.3.7 · 10dic</span></div>
+  <div class="foot"><span id="ver">unete v0.3.8 · 11dic</span></div>
 </div>
 
 <script>
@@ -254,6 +264,9 @@ const AVISO = '<b>Acepto entrar a La Lista de Backstage y declaro que tengo 18 a
 const TITULAR = 'Inversiones y Comercializadora Kele Ltda. · RUT 76.649.330-0';
 const SK_ID = 'pinsita_member_' + LOCAL + (DEMO ? '_demo' : '');
 const SK_NOM = 'pinsita_member_nombre_' + LOCAL + (DEMO ? '_demo' : '');
+/* [v0.3.8 · D-704] il link della tessera Wallet: SOLO nella forma che firma il bordo (header.payload.firma in base64url). Altra forma ⇒ niente pulsante. */
+const WALLET_OK = /^https:\/\/pay\.google\.com\/gp\/v\/save\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+function walletBtn(el, url) { const u = String(url || ''); if (WALLET_OK.test(u)) { el.href = u; el.classList.remove('hide'); } else { el.href = '#'; el.classList.add('hide'); } }
 
 const $ = id => document.getElementById(id);
 const ST = { uid: '', uidUsato: false, vuelo: false, founder: false, comuna: false };
@@ -314,7 +327,9 @@ async function finto(b) {
   if (anni(b.fecha_nacimiento) < 18) return { ok: false, error: 'menor_de_edad' };
   const id = 'm' + Array.from(crypto.getRandomValues(new Uint8Array(6)), x => x.toString(16).padStart(2, '0')).join('');
   FINTO.visti[b.uid] = id;
-  return { ok: true, esito: 'creado', id: id, nombre: String(b.nombre).trim().split(/\s+/)[0], estado: 'propuesto' };
+  const out = { ok: true, esito: 'creado', id: id, nombre: String(b.nombre).trim().split(/\s+/)[0], estado: 'propuesto' };
+  if (QS.get('wallet') === '1') out.wallet_url = 'https://pay.google.com/gp/v/save/demo.demo.demo';   // [v0.3.8] solo l'anteprima del pulsante
+  return out;
 }
 
 function svuota() { ['fNom', 'fTel', 'fNacD', 'fNacM', 'fNacA', 'fMail'].forEach(x => $(x).value = ''); $('fPre').value = '56'; $('fOk').checked = false; $('fOf').checked = false; $('fFo').checked = false; $('fErr').textContent = ''; $('fCom').value = ''; ST.uid = nuovoUid(); ST.uidUsato = false; cancello('scrive'); }
@@ -343,7 +358,7 @@ $('bManda').onclick = async () => {
   const r = await post('/miembro/registro/' + encodeURIComponent(LOCAL), { uid: ST.uid, dispositivo_id: dispositivoId(), nombre: nombre, telefono: tel, correo: mail, fecha_nacimiento: nac, consenso: CONSENSO, ...($('fOf').checked ? { consenso_ofertas: CONSENSO_OF } : {}), ...(fo ? { consenso_founder: CONSENSO_FO } : {}), ...(com ? { comuna: com, consentimientos: { comuna: CONSENSO_CO } } : {}) });
   ST.vuelo = false; $('bManda').disabled = false; $('bManda').textContent = 'Postular';
   /* [#120] qualunque `estado` dica il bordo, qui si dice SOLO «postulación recibida». Il Founder non cambia mai la risposta (il bordo lo conta e basta). */
-  if (r && r.ok === true && r.id) { ls(SK_ID, r.id); ls(SK_NOM, String(r.nombre || '')); svuota(); postulado(r.nombre, true); return; }
+  if (r && r.ok === true && r.id) { ls(SK_ID, r.id); ls(SK_NOM, String(r.nombre || '')); svuota(); postulado(r.nombre, true, r.wallet_url); return; }
   const e = (r && r.error) || 'red';
   if (e === 'ruta_apagada') { mostra('vPronto'); return; }
   if (ERR_NOSTRI.includes(e)) { console.warn('[lista] rifiuto nostro:', e); ST.uid = nuovoUid(); $('fErr').textContent = 'No pudimos guardarlo. Toca «Postular» otra vez.'; return; }
@@ -352,8 +367,9 @@ $('bManda').onclick = async () => {
   $('fErr').textContent = MSG[e] || 'No pudimos guardarlo. Prueba otra vez.';
 };
 
-function dentro(nombre) {
+function dentro(nombre, walletUrl) {
   const id = ls(SK_ID);
+  walletBtn($('bWalletO'), walletUrl);   // [v0.3.8] la tessera del socio, se /member la porta
   $('bCarta').href = MENU_URL + '?l=' + encodeURIComponent(LOCAL) + (MESA ? '&mesa=' + encodeURIComponent(MESA) : '') + '&member=' + encodeURIComponent(id);
   $('bTarjeta').href = 'mi_tarjeta.html?loc=' + LOCAL.toLowerCase() + '&member=' + encodeURIComponent(id) + (DEMO ? '&demo=1' : '');
   /* [#120] si arriva qui SOLO da siEsParte (PG ha riconosciuto l'id): mai subito dopo l'invio. v0.3: niente «tu precio» (oggi non c'è un prezzo socio) */
@@ -361,12 +377,14 @@ function dentro(nombre) {
   $('okSub').textContent = 'Ya puedes ver la carta de La Lista.';
   mostra('vOk');
 }
-$('bOtro').onclick = () => { ls(SK_ID, null); ls(SK_NOM, null); svuota(); mostra('vForm'); };
+$('bOtro').onclick = () => { ls(SK_ID, null); ls(SK_NOM, null); svuota(); walletBtn($('bWalletP'), ''); walletBtn($('bWalletO'), ''); mostra('vForm'); };
 $('bOtroP').onclick = $('bOtro').onclick;
 
 /* ═══ [07-dic · #120] LA POSTULACIÓN ═══ appena inviata (`nueva`) o riaprendo il link con l'id salvato. UNA frase per il nuovo e per il già-socio. */
-function postulado(nombre, nueva) {
+function postulado(nombre, nueva, walletUrl) {
   const nom = String(nombre || ls(SK_NOM) || '').trim();
+  /* [v0.3.8 · D-704] la tessera «En espera»: il bordo la dà al nuovo e al già-socio nella STESSA forma (la porta non dice chi è socio) */
+  walletBtn($('bWalletP'), nueva ? walletUrl : '');
   /* [D-670 · ⓑ «chi aspetta non ha niente»] benvenuto + «en espera de aprobación»: nessun prezzo, nessun link alla carta */
   /* ✏️ [07-dic · #120 · VERTICE 19:53, Alberto sceglie A] il testo dopo l'invio, ESATTO dalla pagina: titolo = la prima frase col nome, sotto le altre due.
      La promessa delle 48 ore vincola chi decide. Riaprendo il link (non `nueva`) le 48 ore non si ripetono: sono contate dall'invio, non da ora. */
@@ -387,7 +405,7 @@ async function siEsParte() {
     const r = await fetch(BORDE.URL + '/member/' + encodeURIComponent(LOCAL) + '?id=' + encodeURIComponent(id), { cache: 'no-store', signal: c.signal, headers: { 'X-Borde-Token': BORDE.T } });
     clearTimeout(tm);
     const j = await r.json();
-    if (j && j.ok === true && String(j.id || '').toLowerCase() === id.toLowerCase()) dentro(j.nombre || ls(SK_NOM));
+    if (j && j.ok === true && String(j.id || '').toLowerCase() === id.toLowerCase()) dentro(j.nombre || ls(SK_NOM), j.wallet_url);
   } catch (e) { /* resta «en revisión» */ }
 }
 
