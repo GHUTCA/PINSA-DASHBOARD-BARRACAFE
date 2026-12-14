@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.97</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.98</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -492,7 +492,7 @@ function jlAppUrl() { return 'app_jl.html?loc=' + ({ BKS: 'bks', RIESCO: 'rsc', 
 var VISTA = { mod: null, ts: 0, edadBordeS: null, err: '', filtro: false, exp: {}, tab: 0, aperta: null };
 gzCarica();   // [v0.6.16]
 /* [v0.2.0 · P5] l'86 del bordo (GET /ago86/<local>, token in header) e i nomi dalla carta (/catalogoMesero): una lettura al minuto, non a ogni giro */
-var L86 = { ids: null, apagado: false, err: '', ts: 0, soloMenu: {} }, CARTA = { nom: {}, ts: 0 };
+var L86 = { ids: null, apagado: false, err: '', ts: 0, soloMenu: {} }, CARTA = { nom: {}, ts: 0, vend: null };   // [v0.6.98] vend: gli id vendibili dell'ultima /catalogoMesero (null = non ancora arrivata)
 /* [26-nov · v0.6.23.3 · 🛎 SALA V35 · 🎛 V35 AUT-1223 «il tiramisù del menù è UN ALTRO PRODOTTO»] i prodotti «Solo en menú» (attivi, `menu_visible` non vero:
    «Tiramisu Menu del Dia» BKS-POS-007, il vaso più piccolo, col SUO 86) non arrivano da `/catalogoMesero`, che li salta (bordo `catalogo_pg.js` r.342).
    Ora li porta `GET /ago86` in `solo_menu: { id: nombre }` (⚙️ 5c980a5): entrano nella cerca dell'86 come gli altri, con l'etichetta «en menú», e il gesto
@@ -508,6 +508,19 @@ function jlNomiChiave() { return 'jl_nomi_' + CFG.LOCAL; }
 function jlNomiCarica() { try { var o = JSON.parse(localStorage.getItem(jlNomiChiave()) || 'null'); if (o && typeof o === 'object') Object.keys(o).forEach(function (k) { if (!CARTA.nom[k] && o[k]) CARTA.nom[k] = String(o[k]); }); } catch (e) {} }
 function jlNomiSomma(nm) { var n = 0; Object.keys(nm || {}).forEach(function (k) { var v = String(nm[k] || '').trim(); if (v && v !== k && CARTA.nom[k] !== v) { CARTA.nom[k] = v; n++; } }); if (n) { try { localStorage.setItem(jlNomiChiave(), JSON.stringify(CARTA.nom)); } catch (e) {} } return n; }
 function jl86Nome(id) { return CARTA.nom[id] || ''; }
+/* [lun 14-dic-2026 · v0.6.98 · programma #120 · Alberto: «un piatto messo inactivo non deve vedersi da nessuna parte»] LA CAUSA: la cerca dell'86
+   cercava su `CARTA.nom`, che SOMMA ogni nome mai visto e lo ricorda nel telefono (`jl_nomi_<LOCAL>`) e non si svuota mai: un prodotto spento dopo
+   essere stato visto attivo restava cercabile e si poteva «86are». Ora due cose separate:
+   · i NOMI CONOSCIUTI (`CARTA.nom` + telefono) restano tutti: servono a dare il nome agli id in 86, che `/catalogoMesero` non porta (v0.6.12);
+   · i CERCABILI ADESSO sono solo ciò che la carta di adesso dice vendibile: gli id dell'ultima `/catalogoMesero` riuscita (`CARTA.vend`, il bordo
+     ci mette solo i prodotti attivi e non in 86) più i «Solo en menú» dell'ultima `/ago86` (`L86.soloMenu`, già filtrati sugli attivi).
+   Un prodotto che torna dall'86 non era nella carta letta mentre era in 86: quando un id ESCE dall'86 la carta si rilegge nello stesso giro.
+   ⚠️ Se la carta di adesso non è ancora arrivata (`CARTA.vend === null`: prima lettura, rete giù, demo) la cerca resta COM'ERA (tutti i nomi
+   conosciuti): un guasto di rete non deve svuotare la cerca dell'86. Una lettura fallita dopo una riuscita tiene l'ultima carta buona. */
+function jl86Cercabile(id) {
+  if (!CARTA.vend) return true;   // carta di adesso non ancora arrivata: come prima di v0.6.98
+  return !!(CARTA.vend[id] || (L86.soloMenu && L86.soloMenu[id]));
+}
 function jl86Etiq(id) { return jl86Nome(id) || 'Sin nombre (' + id + ')'; }   // [v0.6.13 · giallo di 🍳 su f36f528] il messaggio dopo il gesto e la domanda non mostrano più il codice nudo
 var JL_86_MS = 60000;
 
@@ -803,7 +816,9 @@ async function jl86Leggi() {
     var c1 = new AbortController(), t1 = setTimeout(function () { c1.abort(); }, 6000);
     var r = await fetch(CFG.BORDE + '/ago86/' + encodeURIComponent(CFG.LOCAL), { headers: { 'x-borde-token': CFG.T }, signal: c1.signal, cache: 'no-store' });
     var j = await r.json().catch(function () { return null; }); clearTimeout(t1);
-    if (j && j.ok) { L86.ids = Array.isArray(j.ids) ? j.ids.map(String) : []; L86.apagado = !!j.apagado; L86.err = ''; if (j.nombres && typeof j.nombres === 'object') jlNomiSomma(j.nombres);
+    if (j && j.ok) { var prima86 = L86.ids || [], ora86 = Array.isArray(j.ids) ? j.ids.map(String) : [];
+      if (prima86.some(function (id) { return ora86.indexOf(id) < 0; })) CARTA.ts = 0;   // [v0.6.98] un id è uscito dall'86: la carta si rilegge in questo giro
+      L86.ids = ora86; L86.apagado = !!j.apagado; L86.err = ''; if (j.nombres && typeof j.nombres === 'object') jlNomiSomma(j.nombres);
       if (j.solo_menu && typeof j.solo_menu === 'object') { var sm = {}; Object.keys(j.solo_menu).forEach(function (k) { var v = String(j.solo_menu[k] || '').trim(); if (k && v) sm[String(k)] = v; }); L86.soloMenu = sm; jlNomiSomma(sm); } }   // [v0.6.23.3 · AUT-1223] i «Solo en menú»   // [v0.6.12] ③
     else L86.err = (j && j.error) || ('HTTP ' + r.status);
   } catch (e) { L86.err = 'sin conexión'; }
@@ -813,7 +828,7 @@ async function jl86Leggi() {
       var c2 = new AbortController(), t2 = setTimeout(function () { c2.abort(); }, 6000);
       var r2 = await fetch(CFG.BORDE + '/catalogoMesero/' + encodeURIComponent(CFG.LOCAL) + '?t=' + encodeURIComponent(CFG.T), { signal: c2.signal, cache: 'no-store' });
       var j2 = await r2.json().catch(function () { return null; }); clearTimeout(t2);
-      if (j2 && j2.ok && Array.isArray(j2.productos)) { var nm = {}; j2.productos.forEach(function (p) { if (p && p.id) nm[String(p.id)] = String(p.nombre || p.id); }); jlNomiSomma(nm); CARTA.ts = Date.now(); }   // [v0.6.12] ① si sommano, non si rimpiazzano
+      if (j2 && j2.ok && Array.isArray(j2.productos)) { var nm = {}, vd = {}; j2.productos.forEach(function (p) { if (p && p.id) { nm[String(p.id)] = String(p.nombre || p.id); vd[String(p.id)] = 1; } }); jlNomiSomma(nm); CARTA.vend = vd; CARTA.ts = Date.now(); }   // [v0.6.12] ① i nomi si sommano, non si rimpiazzano · [v0.6.98] i vendibili invece si RIMPIAZZANO: sono la carta di adesso
     } catch (e) {}
   }
 }
@@ -1786,7 +1801,7 @@ var Q86 = '', C86 = null, E86 = { vuelo: false, msg: '', uid: {} };
 function hits86() {
   var q = Q86.trim().toLowerCase(); if (q.length < 2) return [];
   var ag = {}; (L86.ids || []).forEach(function (id) { ag[id] = 1; });
-  return Object.keys(CARTA.nom).filter(function (id) { return !ag[id] && String(CARTA.nom[id]).toLowerCase().indexOf(q) >= 0; }).slice(0, 5);
+  return Object.keys(CARTA.nom).filter(function (id) { return !ag[id] && jl86Cercabile(id) && String(CARTA.nom[id]).toLowerCase().indexOf(q) >= 0; }).slice(0, 5);
 }
 function hits86Html() {
   var q = Q86.trim(); if (q.length < 2) return '';
