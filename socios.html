@@ -88,6 +88,12 @@ footer{font-size:12px;color:var(--mute);margin:8px 0 24px}
 .leg i.g.p{border-top:2px dotted var(--ghost)}
 .mres{font-size:13px;margin:2px 0 6px}.mres b{font-variant-numeric:tabular-nums}
 .foot{padding:8px 16px 12px;font-size:12px;color:var(--mute);border-top:1px solid var(--line)}
+/* [14-dic · #123 · D-712 ①] Metas del día: la barra va hasta OBJ 2, la raya marca OBJ 1 */
+.mbar{position:relative;height:10px;border-radius:5px;background:var(--line);margin:4px 0 2px;overflow:hidden}
+.mbar i{display:block;height:100%;background:var(--acc)}.mbar i.ok{background:var(--up)}
+.mbar u{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink);opacity:.55}
+.mdia{padding:8px 0;border-top:1px solid var(--line)}.mdia:first-of-type{border-top:0}
+.mdia .t{display:flex;justify-content:space-between;gap:10px;font-size:14px}.mdia .t b{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body><div class="wrap">
@@ -95,7 +101,7 @@ footer{font-size:12px;color:var(--mute);margin:8px 0 24px}
 <div id="aviso" class="note hidden"></div>
 <div id="app"><div class="card"><div class="mute">Cargando…</div></div></div>
 <footer>Cobrado = pagos con boleta, sin propina · Por cobrar = consumo de las mesas abiertas, menos cortesías y pagos parciales · Consumo = pedidos del día · Mes = boletas emitidas · Día de 06:00 a 06:00 · Sólo lectura.
-  <br><span id="ver">socios v1.3.2 · 23-nov-2026</span> · <span id="edad"></span></footer>
+  <br><span id="ver">socios v1.4.0 · 14-dic-2026</span> · <span id="edad"></span></footer>
 </div>
 <script src="shared/pinsita_auth.js"></script>
 <script>
@@ -448,6 +454,34 @@ function cargarHoy(q, actual){
   });
 }
 
+// ── [14-dic · #123 · D-712 ①] METAS DEL DÍA · GET /socios/metas (pinsita.soci_metas): el consumo de hoy y de ayer contra OBJ 1 y OBJ 2.
+// Recuadro aparte: si la ruta no está encendida (404 leva_spenta) o falla, el recuadro queda vacío y el resto de Socios queda igual.
+var DEMO_METAS = { ok:true, local:'BKS', dia:'2026-12-13', righe:{ local:'BKS', dia:'2026-12-13', dias:[
+  {k:'hoy', dia:'2026-12-13', venta:3456760, obj1:5710000, obj2:7330000},
+  {k:'ayer',dia:'2026-12-12', venta:6777480, obj1:11620000, obj2:14100000}] } };
+function tarjetaMetas(res, hoy){
+  var o=(res&&res.righe)||{}, ds=Array.isArray(o.dias)? o.dias : null;
+  if(!ds) return '';
+  var filas=ds.filter(function(d){ return num(d.obj1)!=null && num(d.obj2)!=null && num(d.venta)!=null; });
+  if(!filas.length) return '';
+  function pc(a,b){ return b>0? Math.round(a/b*100) : null; }
+  var h='<div class="card"><h2>Metas del día</h2><div class="mute">Consumo (pedidos, con IVA, sin propina) contra OBJ 1 (piso) y OBJ 2 (nivel de octubre)</div>';
+  filas.forEach(function(d){
+    var v=num(d.venta), o1=num(d.obj1), o2=num(d.obj2), top=Math.max(o2,o1,v)||1, esHoy=d.k==='hoy';
+    var p1=pc(v,o1), p2=pc(v,o2);
+    h+='<div class="mdia"><div class="t"><span>'+(esHoy?'Hoy, hasta ahora':'Ayer')+' · '+esc(fechaLarga(String(d.dia).slice(0,10)))+'</span><b>'+peso(v)+'</b></div>'
+      +'<div class="mbar"><i class="'+(v>=o2?'ok':'')+'" style="width:'+Math.min(100,v/top*100)+'%"></i><u style="left:'+(o1/top*100)+'%"></u></div>'
+      +'<div class="mute"><span class="'+(v>=o1?'up':'down')+'">'+p1+'% de OBJ 1</span> ('+peso(o1)+') · <span class="'+(v>=o2?'up':'down')+'">'+p2+'% de OBJ 2</span> ('+peso(o2)+')</div></div>';
+  });
+  return h+'</div>';
+}
+function cargarMetas(q, hoy){
+  var box=document.getElementById('metasBox'); if(!box) return;
+  (DEMO ? Promise.resolve(DEMO_METAS) : pedir('/socios/metas'+q+'&dia='+hoy)).then(function(res){
+    box.innerHTML = tarjetaMetas(res, hoy);
+  }).catch(function(){ box.innerHTML=''; });
+}
+
 function mensajeError(e){
   var c=e&&e.code||'';
   if(c==='firma'||/^firma_/.test(c)||c==='http_401') return 'Tu sesión no trae la firma o ya venció: sal y vuelve a entrar con tu PIN.';
@@ -478,8 +512,9 @@ function pintar(ses){
     .then(function(r){ var m=r[1], o={}; (m.dias||[]).forEach(function(d){ o[d.dia]=d.total; });
       Object.keys(r[2]).forEach(function(k){ if(!(k in o)) o[k]=r[2][k]; }); m.sombra=o; return [r[0], m]; });
   // Hoy va por su cuenta: aparece apenas llega y nunca tumba el resto de la página
-  app.innerHTML = '<div class="tabs"><span>'+esc(loc)+'</span></div><div id="hoyBox"></div><div id="resto"><div class="card"><div class="mute">Cargando…</div></div></div>';
+  app.innerHTML = '<div class="tabs"><span>'+esc(loc)+'</span></div><div id="hoyBox"></div><div id="metasBox"></div><div id="resto"><div class="card"><div class="mute">Cargando…</div></div></div>';
   cargarHoy(q);
+  cargarMetas(q, hoy);
   var resto=document.getElementById('resto');
   pr.then(function(r){
     resto.innerHTML = tarjetaAyer(r[0]) + tarjetasMes(r[1], hoy);
