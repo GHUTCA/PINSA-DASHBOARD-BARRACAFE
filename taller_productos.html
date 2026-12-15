@@ -184,7 +184,7 @@
     <button id="nav-precios" onclick="vista('precios')" style="display:none">Precios</button>
   </nav>
   <span class="userchip" id="userchip">—</span>
-  <span class="ver" id="ver">v2.7.4 · familias BKS · 14-nov</span>
+  <span class="ver" id="ver">v2.7.5 · volver a la lista · 14-dic</span>
 </header>
 
 <main>
@@ -192,6 +192,10 @@
 
   <!-- ══════════ CREAR ══════════ -->
   <section id="v-crear" style="display:none">
+    <!-- v2.7.5 · #120 · 14-dic: in modifica si torna alla lista (anche col «atrás» del telefono) -->
+    <div id="volverbar" style="display:none; margin-bottom:12px">
+      <button class="btn ghost" id="btn-volver" style="padding:6px 16px" onclick="volverALista()">‹ Volver a la lista</button>
+    </div>
     <div class="q0">¿Qué estás creando?</div>
     <div class="q0sub">Elige y el sistema se encarga del resto.</div>
     <div class="offnote" id="borradorbox" style="display:none; background:rgba(124,95,158,.07); border-color:var(--cc); color:var(--cc)">
@@ -3323,6 +3327,7 @@ async function guardar(){
             (esCC ? ' · su SKU nace canónico en bodega' : '') + '.', 'ok');
       localStorage.removeItem('taller_borrador');
       S = null;
+      _tvBarra(); _tvSoltar();     // v2.7.5: guardata ⇒ la voce «editar» si consuma (un «atrás» dopo esce come prima)
       btn.disabled = false; btn.textContent = '✔ Guardar';
       document.getElementById('wizard').style.display = 'none';
       ['venta','prep','base'].forEach(x => document.getElementById('c-'+x).classList.remove('on'));
@@ -3364,6 +3369,8 @@ function retomarBorrador(){
   document.getElementById('vrango').textContent = rr ? 'típico: ' + rr[0] + '–' + rr[1] + ' días' : 'elige la conservación';
   if (S.id) { const b = document.getElementById('btn-save'); b.textContent = '✔ Guardar cambios en ' + S.id; }
   fotoPrev(); render();
+  if (S.id) _tvEntrar(S.id);   // v2.7.5: un borrador di modifica è una modifica: «atrás» torna alla lista (il borrador resta salvato)
+  else { _tvBarra(); _tvSoltar(); }
   document.getElementById('borradorbox').style.display = 'none';
   toast('↩ Borrador retomado — sigue donde quedaste.', 'ok');
 }
@@ -3521,19 +3528,77 @@ function limpiarForm(){
   btn.disabled = false; btn.textContent = '✔ Guardar';
 }
 function cancelar(){
+  const idEra = S && S.id;
   S = null;
   limpiarForm();
   document.getElementById('wizard').style.display = 'none';
   ['venta','prep','base'].forEach(x => document.getElementById('c-'+x).classList.remove('on'));
   vista('recetario');
+  _tvBarra();
+  _tvSoltar();                       // v2.7.5: la voce «editar» della cronologia si consuma (S è già null: popstate non chiede)
+  if (idEra) _tvAllaVoce(idEra);
 }
 
+/* ═══ v2.7.5 · #120 · 14-dic · VOLVER A LA LISTA ════════════════════════════════════════════════════
+   La cucina di Riesco: «si vuelvo atrás desde el navegador me hace volver a ingresar al taller desde el
+   menú inicial». Aprire una ricetta in modifica mette UNA voce nella cronologia (pushState, stesso URL:
+   il ?emp= resta); l'«atrás» del telefono la consuma e torna alla lista invece di uscire dal taller.
+   · Aprire un'altra ricetta con la modifica già aperta: replaceState, mai una seconda voce.
+   · «Cambios sin guardar»: il taller non ne aveva un concetto (✕ Cancelar scarta senza chiedere, il borrador
+     si salva a mano). Qui una FOTO del form all'apertura; uscendo con «Volver» o «atrás» con la foto
+     diversa si chiede. ✕ Cancelar resta com'era: scarta senza chiedere.
+   · Solo vetro: nessuna leva (non è servizio di sala, non scrive niente). Ritorno = il file di prima. ══ */
+const _TV_CAMPOS = ['f-nombre','f-familia','f-seccion','f-categoria','f-qlote','f-ulote','f-qfmt','f-agrup',
+                    'f-conserva','f-vida','f-pv','f-transfer','f-foto','f-video','f-paso'];
+let _tvFoto0 = null;                 // la foto del form all'apertura della modifica
+function _tvMia(st){ st = (st === undefined) ? history.state : st; return !!(st && st.taller === 'editar'); }
+function _tvFoto(){
+  if (!S) return '';
+  const c = _TV_CAMPOS.map(id => { const el = document.getElementById(id); return el ? el.value : ''; });
+  return JSON.stringify({ ings:S.ings.map(i => [i.sku, i.nombre, i.q]), pasos:S.pasos, fmt:S.fmt, c });
+}
+function _tvSucio(){ return !!(S && S.id && _tvFoto0 !== null && _tvFoto() !== _tvFoto0); }
+function _tvBarra(){ document.getElementById('volverbar').style.display = (S && S.id) ? '' : 'none'; }
+function _tvEntrar(id, sinHistoria){
+  if (!sinHistoria) {
+    if (_tvMia()) history.replaceState({ taller:'editar', id }, '', location.href);   // mai due voci
+    else          history.pushState({ taller:'editar', id }, '', location.href);
+  }
+  _tvFoto0 = _tvFoto();
+  _tvBarra();
+}
+function _tvSoltar(){ _tvFoto0 = null; if (_tvMia()) history.back(); }
+function _tvAllaVoce(id){
+  // la lista si riapre sulla ricetta da cui si era partiti (al telefono la lista sta sopra al dettaglio)
+  try{ if (RECETAS.some(r => r.id === id)) { verReceta(id); const el = document.querySelector('#reclist .recitem.on'); if (el) el.scrollIntoView({ block:'center' }); } }catch(e){}
+}
+function volverALista(){
+  if (_tvSucio() && !confirm('Tienes cambios sin guardar. ¿Salir igual?')) return;
+  cancelar();
+}
+window.addEventListener('popstate', ev => {
+  const st = ev.state;
+  if (_tvMia(st)) {                                  // «adelante» del navegador verso una modifica
+    if (!(S && S.id === st.id) && !editarReceta(st.id, true)) history.replaceState(null, '', location.href);
+    return;
+  }
+  if (!(S && S.id)) return;                          // non si stava modificando: niente da fare
+  if (_tvSucio() && !confirm('Tienes cambios sin guardar. ¿Salir igual?')) {
+    history.pushState({ taller:'editar', id:S.id }, '', location.href);   // si resta: la voce torna
+    return;
+  }
+  _tvFoto0 = null;
+  cancelar();                                        // la voce è già consumata: _tvSoltar non torna indietro
+});
+// ricarica della pagina con la modifica aperta: il form non sopravvive, la voce sì ⇒ torna una voce qualunque
+if (_tvMia()) history.replaceState(null, '', location.href);
+
 /* ── EDITAR: ricarica la ricetta nel wizard, salva con action=editar ── */
-function editarReceta(id){
+function editarReceta(id, sinHistoria){
   const r = RECETAS.find(x => x.id === id);
-  if (!r) return;
+  if (!r) return false;
   const t = r.tipo === 'PREPARACION' ? 'prep' : r.tipo === 'SUBRECETA' ? 'base' : 'venta';
-  if (t === 'venta' && ROLES_PRECIOS.indexOf(ROLE) < 0) return;
+  if (t === 'venta' && ROLES_PRECIOS.indexOf(ROLE) < 0) return false;
   // v1.9: il pill empresa si allinea alla ricetta — mai ribattezzarla per sbaglio
   if (!r.emp[EMP]) {
     const own = ['PINSA','EXO','BKS'].find(e => r.emp[e]) || 'PINSA';
@@ -3582,7 +3647,9 @@ function editarReceta(id){
   btn.disabled = false;
   btn.textContent = '✔ Guardar cambios en ' + id;
   render();
+  _tvEntrar(id, sinHistoria);        // v2.7.5: una voce nella cronologia + la foto del form
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
 }
 
 async function activar(id){
