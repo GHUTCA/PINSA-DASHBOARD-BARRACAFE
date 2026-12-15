@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.99</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.100</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.82'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.100'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -438,6 +438,7 @@ function jlModelo(dd, ora) {
   /* [v0.6.16] una solicitud (eliminar · descuento · FAM) PENDIENTE da più di JL_ALLARME.solicitud_min: è il JL che deve agire */
   ((dd && dd.peticiones) || []).forEach(function (p) {
     if (!p || p.stato !== 'pendiente' || p.mesa == null || !(p.min == null || p.min >= JL_ALLARME.solicitud_min)) return;
+    if (cuEs(p) && !cuOn()) return;   // [v0.6.100 · #125] il cumpleaños a leva spenta non accende la fascia
     var m = String(p.mesa); if (perMesa[m]) return;
     var v = 0; gente.forEach(function (g) { g.mesas.forEach(function (x) { if (x.m === m && x.tot > v) v = x.tot; }); });
     perMesa[m] = { pr: 3, v: v };
@@ -593,6 +594,7 @@ async function jlEntraLeva() {
     SAL = (j && j.flags && typeof j.flags === 'object') ? j.flags : {};   // [v0.5.2] le leve del turno, dalla stessa lettura
     if (j && j.flags && typeof j.flags === 'object') { SAL_LETTO = true; SAL_TS = Date.now(); jlVerMin(); }   // [v0.6.37] · [v0.6.38] la versione minima
     if (typeof cshLeva === 'function') cshLeva(salLocale('como_se_hace_on'), SAL.como_se_hace_on != null);
+    if (typeof CU !== 'undefined') { CU.lev = salLocale('cumple_on'); CU.levPres = SAL.cumple_on != null; }   // [v0.6.100 · #125 card ⑤] il cumpleaños, leva unica col bordo (CUMPLE_ON), nasce spenta
     if (typeof JLPD !== 'undefined') { JLPD.lev = salLocale('como_se_hace_pedir_on'); JLPD.pres = SAL.como_se_hace_pedir_on != null; }   // [«¿Cómo se hace?» ＋ PEDIR] la sua leva, nasce spenta   // [v0.6.25.1 · AUT-1220] «¿Cómo se hace?», nasce spenta
     SAL_MUTO = false;
     if (typeof jlPushInit === 'function') jlPushInit();   // [v0.6.88 · #85 ⓙ] le leve del push sono in questa stessa lettura
@@ -1075,7 +1077,7 @@ function jlqRigheHtml(g, m) {
   return r.map(function (z) { return '<div class="l" style="align-items:center;gap:8px"><span>' + z.q + ' × ' + esc(z.n) + '</span><span style="display:flex;align-items:center;gap:8px"><b class="num">' + pesos(z.q * z.p) + '</b>' +
     '<a class="azione" data-a="jlq" style="min-height:32px;padding:4px 10px;font-size:13px;width:auto" href="' + esc(base + '&quita=' + encodeURIComponent(z.u + '|' + z.k + '|' + z.id)) + '">✎ Quitar</a></span></div>'; }).join('');
 }
-function petPend() { return (PET.lista || []).filter(function (x) { return x.stato === 'pendiente'; }); }
+function petPend() { return (PET.lista || []).filter(function (x) { return x.stato === 'pendiente' && (!cuEs(x) || cuOn()); }); }   // [v0.6.100 · #125 card ⑤] il cumpleaños solo a leva accesa
 /* cosa esce: per ogni id, quante unità il pedido ha e quante ne restano. Pura. */
 function petEsce(p, righe) {
   if (!p || p.tipo !== 'eliminar') return [];
@@ -1087,13 +1089,15 @@ function petEsce(p, righe) {
 }
 var PET_MOT = { cambio_producto: 'Cambió de producto', no_le_gusto: 'No le gustó', mal_estado: 'En mal estado', error_mesero: 'Error del garzón' };
 function petTitolo(p) {
+  if (cuEs(p)) return 'Cumpleaños' + (cuNombre(p) ? ' de ' + cuNombre(p) : '');   // [v0.6.100 · #125 card ⑤]
   if (p.tipo === 'eliminar') { var e = petEsce(p, PET.ped[String(p.pedido_uuid)]); return 'Eliminar ' + (e.length ? e.map(function (x) { return (x.q > 1 ? x.q + '× ' : '') + x.n; }).join(', ') : (p.items ? 'productos' : 'el pedido')); }
   if (petEsFam(p)) return 'FAM · mesa en $0' + (p.fam && p.fam.para ? ' · para ' + p.fam.para : '');   // [v0.6.10 · AUT-1189 ③]
   return (p.clase === 'convenio' ? 'Convenio ' : 'Descuento ') + (p.etiqueta || p.codigo || '') + (p.pct ? ' ' + p.pct + '%' : '');
 }
-async function petPost(verbo, p, pin) {
-  var k = p.id + ':' + verbo, uid = PET.dubbio[k] || ('pet-' + verbo + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+async function petPost(verbo, p, pin, extra) {
+  var k = p.id + ':' + verbo + (extra && extra.items ? ':' + JSON.stringify(extra.items) : ''), uid = PET.dubbio[k]   /* [v0.6.100 · #125 card ⑤] cambiato il regalo, gesto nuovo */ || ('pet-' + verbo + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
   var body = { verbo: verbo, uid_gesto: uid, peticion_id: p.id, pin_jl: pin != null ? pin : SES.pin, codigo: SES.codigo, nombre: SES.user, dispositivo_id: jlDisp() };
+  if (extra) Object.keys(extra).forEach(function (q) { body[q] = extra[q]; });   // [v0.6.100 · #125 card ⑤] items · vi_carnet · motivo (solo il cumpleaños passa extra)
   if (DEMO) return petDemo(body);
   var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000);
   try {
@@ -1110,18 +1114,19 @@ async function petPost(verbo, p, pin) {
    la sala dopo /peticion né dopo /correccion. Lo uccide la stessa riga di ⚙️ (bacheca «IL GIRO STRETTO È UN TAMPONE»). */
 var JL_DOPO_GESTO_MS = 4000;
 var SOL_OK = { eliminar: ['Eliminar y avisar al garzón', '✓ Eliminado'], descuento: ['Aplicar descuento y avisar al garzón', '✓ Descuento aplicado'],
-  fam: ['Autorizar FAM y avisar al garzón', '✓ FAM autorizada'] };   // [v0.6.10 · AUT-1189 ③]
+  fam: ['Autorizar FAM y avisar al garzón', '✓ FAM autorizada'], cumple: ['Dar el regalo', '✓ Regalo aplicado'] };   // [v0.6.10 · AUT-1189 ③] · [v0.6.100 · #125] cumple
 /* [v0.6.10 · 🛎 SALA V35 · AUT-1189 ③ · D-563 #9] la FAM arriva come un descuento al 100% col `codigo:'fam'` (⚙️ `arq-fam-peticion`): ha la sua classe,
    il suo bottone e dice di chi è il código (`fam.quien`, mai il código), per chi è la mesa (`fam.para`) e il perché (`motivo`) */
 function petEsFam(p) { return !!(p && p.tipo === 'descuento' && p.codigo === 'fam'); }
-function petTipoOk(p) { return p && p.tipo === 'eliminar' ? 'eliminar' : (petEsFam(p) ? 'fam' : 'descuento'); }
+function petTipoOk(p) { if (cuEs(p)) return 'cumple'; return p && p.tipo === 'eliminar' ? 'eliminar' : (petEsFam(p) ? 'fam' : 'descuento'); }
 /* il titolo accanto alla pill della classe: senza ripetere «Eliminar» (la pill lo dice già) */
 function petCosa(p) { return String(petTitolo(p)).replace(/^Eliminar /, ''); }
-function petClase(p) { return p && p.tipo === 'eliminar' ? 'Eliminar' : (petEsFam(p) ? 'FAM' : 'Descuento'); }
+function petClase(p) { if (cuEs(p)) return '🎂 Cumpleaños'; return p && p.tipo === 'eliminar' ? 'Eliminar' : (petEsFam(p) ? 'FAM' : 'Descuento'); }
 function petEsito(r, verbo, tipo) {
   if (r && r._rete) return '⏳ No sé si llegó: toca de nuevo, no se duplica.';
   if (r && r.ok === true && r.scritto === false) return '⛔ Las solicitudes están apagadas en el sistema.';
-  if (r && r.ok) return verbo === 'confirmar' ? (SOL_OK[SOL_OK[tipo] ? tipo : 'descuento'][1]) : '✓ Rechazado';
+  if (r && r.ok) return verbo === 'confirmar' ? (SOL_OK[SOL_OK[tipo] ? tipo : 'descuento'][1]) + (tipo === 'cumple' && cuMontoEsito(r) != null ? ' · ' + pesos(cuMontoEsito(r)) : '') : '✓ Rechazado';
+  if (tipo === 'cumple' && r && CU_ESITO[r.error]) return '⚠️ ' + (r.mensaje || CU_ESITO[r.error]);   // [v0.6.100 · #125 card ⑤] la frase la scrive il bordo (`cumpleErrore`); la tabella è la riserva
   var e = r && r.error;
   if (e === 'pin_jl_invalido' || e === 'pin_jl_requerido') return '⛔ Tu PIN no vale para el sistema ahora: entra de nuevo desde tu app.';
   if (/bloqueado/.test(String(e || ''))) return '⛔ PIN bloqueado' + (r.faltan_s ? ' · espera ' + Math.ceil(r.faltan_s / 60) + ' min' : '');
@@ -1133,13 +1138,14 @@ function petEsito(r, verbo, tipo) {
 }
 /* [v0.5.3 · D1 di 🎨, decisione del 🎛 «D1: IL PIN SI SCRIVE OGNI VOLTA»] il gesto di denaro lo firma chi è davanti al telefono ADESSO:
    il PIN si scrive nella solicitud ogni volta (come la v50), non si prende dalla sessione. Si legge dal campo e non si conserva. */
-async function petGesto(verbo) {
+async function petGesto(verbo, extra) {
   var p = (PET.lista || []).filter(function (x) { return x.id === PET.aperta; })[0]; if (!p || PET.vuelo) return;
+  if (cuEs(p) && (!cuOn() || !extra)) return;   /* [v0.6.100 · #125] il cumpleaños passa solo da cuGesto: leva accesa, con la scelta e «Vi el carnet» */
   if (verbo === 'confirmar' && petSinPorque(p)) { PET.msg = '✋ Falta la explicación del garzón: recházala y que la escriba.'; jlPinta(true); return; }   /* [v0.6.60 · V7] la guardia anche sul gesto */
   var el = document.getElementById('petPin'), pin = String((el && el.value) || '').replace(/\D/g, '');
   if (!DEMO && pin.length < 4) { PET.msg = '✋ Escribe tu PIN de JL para ' + (verbo === 'confirmar' ? 'autorizar' : 'rechazar') + '.'; jlPinta(true); return; }
   PET.vuelo = true; PET.msg = ''; jlPinta(true);
-  var r = await petPost(verbo, p, DEMO ? (pin || 'DEMO') : pin); pin = '';
+  var r = await petPost(verbo, p, DEMO ? (pin || 'DEMO') : pin, extra); pin = '';
   PET.vuelo = false; PET.msg = petEsito(r, verbo, petTipoOk(p));
   if (r && r.error === 'pedido_cambio') { jlLeggi(); jlPinta(true); return; }   // [v0.4.1] il dettaglio resta aperto: «Rechazar» è il gesto che serve
   if (r && r.ok && r.scritto !== false) { if (verbo === 'confirmar' && r.foto) PET.msg += ' · ' + (petEsFam(p) ? 'mesa en $0' : (r.foto.monto != null ? 'cobra ' + pesos(r.foto.monto) : '')); PET.aperta = null; jlLeggi(); if (!DEMO) { clearTimeout(PET.rilT); PET.rilT = setTimeout(jlLeggi, JL_DOPO_GESTO_MS); } }   // [v0.6.11] una seconda lettura dopo il gesto
@@ -1151,7 +1157,8 @@ function petApri(id) {
   if (p && p.stato === 'pendiente' && !p.leida_ts && !PET.letti[id] && SES.pin) { PET.letti[id] = 1; petPost('leer', p); }   // «visto»: una volta, senza aspettare
 }
 /* [v0.5.0 · S3 di 🎨] le solicitudes NON stanno in Servicio: si aprono dal campanello (la demo `solicitudes()`), e da lì si va alla mesa */
-function petMotivo(p, sinPorque) { if (petEsFam(p)) return 'Código de ' + ((p.fam && p.fam.quien) || '(sin nombre)') + (p.motivo ? ' · ' + p.motivo : '');   // [v0.6.10] di chi è il código, mai il código
+function petMotivo(p, sinPorque) { if (cuEs(p)) return 'Semana de cumpleaños de un socio de La Lista';   // [v0.6.100 · #125 card ⑤]
+  if (petEsFam(p)) return 'Código de ' + ((p.fam && p.fam.quien) || '(sin nombre)') + (p.motivo ? ' · ' + p.motivo : '');   // [v0.6.10] di chi è il código, mai il código
   return p.tipo === 'eliminar' ? (PET_MOT[p.motivo] || p.motivo || '') : (p.etiqueta || (p.clase === 'convenio' ? 'Convenio' : 'Descuento')) + (p.pct ? ' · ' + p.pct + '%' : '') +
     (p.motivo && !sinPorque ? ' · «' + String(p.motivo).slice(0, 140) + '»' : ''); }   /* [v0.6.60 · V7] il tipo col suo nome e la spiegazione del garzón */
 /* [03-dic · jl v0.6.86 · 🛎 SALA V35 · RONDA A6 ①, Alberto sulla 997 «Atraso barra 10%»: «la scritta del motivo praticamente passa inosservata»]
@@ -1175,6 +1182,7 @@ function petLista() {
 }
 function petDettaglio() {
   var p = (PET.lista || []).filter(function (x) { return x.id === PET.aperta; })[0]; if (!p) { PET.aperta = null; return servicio(); }
+  if (cuEs(p)) { if (!cuOn()) { PET.aperta = null; return servicio(); } return '<span class="volver" data-a="petChiudi">‹ Mesa</span>' + cuCard(p); }   // [v0.6.100 · #125 card ⑤]
   var h = '<span class="volver" data-a="petChiudi">‹ Mesa</span><div class="conto"><div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px"><b><span class="pill bad">' + petClase(p) + '</span> Mesa ' + esc(p.mesa) + ' · ' + esc(p.chi_pide || '') + '</b><span class="pill">' + (p.stato === 'pendiente' ? 'pendiente' : p.stato) + ' · ' + p.min + ' min</span></div>';
   if (p.tipo === 'eliminar') {
     var e = petEsce(p, PET.ped[String(p.pedido_uuid)]);
@@ -1195,9 +1203,104 @@ function petDettaglio() {
   }
   return h;
 }
+/* ═══ [15-dic · v0.6.100 · PROGRAMMATRICE #125 · G1 cumpleaños] LA CARD ⑤ · IL REGALO DI CUMPLEAÑOS DEL SOCIO ═══
+   Portata dal ramo `terza-cumple-su-26a3383` (jl v0.6.49.2, 29-nov) sul jl di oggi: comportamento, non merge.
+   La petición `tipo:'cumple'` la fa nascere il BORDO da solo dopo `vinculaSocio` (ramo p125-cumple-nasce, `_cumpleNasceDaVincula`), quando il socio è
+   nella sua settimana (PG `cumple_estado`). Arriva nella stessa lettura (`datos.peticiones`, `petVista` di src/peticion.js):
+     p = { id, tipo:'cumple', stato, mesa, min, chi_pide, leida_ts, conto_id,
+           cumple: { socio: { miembro_id, nombre_visible }, semana_desde, semana_hasta (lun e dom di OGGI: mai la data di nascita),
+                     max: { menu, coctel }, elegibles: [{ id, nombre, precio, qty, rol }], consumo_total },
+           regalo (solo confirmada): { aut_uid, monto, productos, propina_sobre:'pleno', autoriza, consumo_total, resta } }
+   Il vetro NON mostra `miembro_id`. I verbi veri del bordo (petMossa): il sì = `confirmar` + `items:[{id, qty}]` + `vi_carnet:true` (il bordo
+   rifiuta senza: `sin_carnet`), firmato col PIN del JL scritto ogni volta; il no = `rechazar` + `motivo` (pendiente → rechazada: non rinasce).
+   Guardie del vetro: senza «Vi el carnet», senza almeno una unità, oltre il massimo per ruolo, senza socio o senza `elegibles` ⇒ «Dar el regalo» spento
+   e dice cosa manca. Il ritocco dopo una rete incerta riusa lo stesso `uid_gesto` SOLO con la stessa scelta.
+   LEVA UNICA col bordo `cumple_on` (/salud, "1" o elenco di locali); `?cumple=0` sul telefono la spegne. Spenta (o assente): le solicitudes
+   `cumple` NON si vedono (né campanello, né mesa, né «!») e nessun verbo parte: il vetro di ieri. Freno: togliere il locale da CUMPLE_ON. */
+var CU = { lev: false, levPres: false, sel: {}, carnet: {}, mot: {} };
+var CU_ESITO = { ya_usado: 'Ya usó su regalo', fuera_de_semana: 'No es su semana de cumpleaños', sin_fecha: 'Este socio no tiene fecha de nacimiento: no hay regalo', sin_carnet: 'Marca «Vi el carnet»',
+  no_socio: 'La cuenta no está unida a un socio', sin_socio: 'La cuenta no está unida a un socio', productos_de_mas: 'Son un menú y hasta 3 cócteles', pg_no_responde: 'No se pudo guardar el regalo: prueba otra vez',
+  fuera_del_regalo: 'Ese producto no entra en el regalo de cumpleaños', qty_de_mas: 'Elegiste más de los que hay en la cuenta', sin_items: 'Elige el menú o los cócteles del regalo',
+  nada_que_regalar: 'En la cuenta todavía no hay un Menú de la Noche ni cócteles del regalo', cumple_sin_regla: 'Todavía no puedo leer la regla del regalo: prueba en un momento.', cumple_no: 'No se pudo aplicar el regalo' };
+var CU_QS = (function () { try { return new URLSearchParams(location.search).get('cumple') || ''; } catch (e) { return ''; } })();
+function cuOn() { if (typeof CU === 'undefined' || !CU || CU_QS === '0') return false; if (typeof DEMO !== 'undefined' && DEMO) return CU_QS === '1'; return !!(CU.levPres && CU.lev); }
+function cuEs(p) { return !!(p && p.tipo === 'cumple'); }
+function cuDati(p) { return (p && p.cumple) || {}; }
+function cuMontoEsito(r) { if (!(r && r.regalo && r.regalo.monto != null)) return null; var m = Number(r.regalo.monto); return isFinite(m) ? Math.round(m) : null; }   // il bordo: `regalo.monto`
+function cuNombre(p) { var d = cuDati(p); return String((d.socio && d.socio.nombre_visible) || '').trim(); }
+function cuDia(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? m[3] + '-' + m[2] : ''; }
+var CU_MAX = { menu: 1, coctel: 3 };   // il contratto: 1 menú + 3 cócteles (D-563 #4); il bordo manda il suo `max`
+function cuMaxRol(p, rol) { var m = cuDati(p).max, v = m && typeof m === 'object' ? parseInt(m[rol], 10) : NaN; return v >= 0 ? v : (CU_MAX[rol] || 0); }
+function cuMax(p) { return cuMaxRol(p, 'menu') + cuMaxRol(p, 'coctel'); }
+function cuEleg(p) { var e = cuDati(p).elegibles; return Array.isArray(e) ? e.filter(function (x) { return x && x.id != null; }) : null; }
+function cuSel(p) { return CU.sel[p.id] || (CU.sel[p.id] = {}); }
+function cuUnitaRol(p, rol) { var s = cuSel(p); return (cuEleg(p) || []).reduce(function (a, x) { return a + (x.rol === rol ? (s[String(x.id)] || 0) : 0); }, 0); }
+function cuUnita(p) { var s = cuSel(p); return Object.keys(s).reduce(function (a, k) { return a + (s[k] || 0); }, 0); }
+function cuRegalo(p) { var s = cuSel(p), e = cuEleg(p) || []; return e.reduce(function (a, x) { return a + (Number(x.precio) || 0) * (s[String(x.id)] || 0); }, 0); }
+function cuConsumo(p) { var v = cuDati(p).consumo_total, c = Number(v); return v != null && isFinite(c) && c > 0 ? c : null; }
+/* cosa manca per dare il regalo (vuoto = si può) */
+function cuFalta(p) {
+  if (!cuNombre(p)) return 'El sistema no dice quién es el socio';
+  if (!cuEleg(p) || !cuEleg(p).length) return 'El sistema no mandó los productos del regalo';
+  var n = cuUnita(p); if (!n) return 'Elige el regalo: un menú y hasta 3 cócteles';
+  if (['menu', 'coctel'].some(function (r) { return cuUnitaRol(p, r) > cuMaxRol(p, r); }) || n > cuMax(p)) return 'Son un menú y hasta 3 cócteles';
+  if ((cuEleg(p) || []).some(function (x) { return (cuSel(p)[String(x.id)] || 0) > 0 && x.rol !== 'menu' && x.rol !== 'coctel'; })) return 'El sistema no dice si es menú o cóctel';
+  if (!CU.carnet[p.id]) return 'Marca «Vi el carnet»';
+  return '';
+}
+/* un «Dar el regalo» rimasto incerto (rete caduta) può essere già scritto nel bordo: finché il ritocco non risponde la scelta non cambia,
+   così il ritocco riparte con lo STESSO uid e lo stesso regalo, mai un regalo diverso con un uid nuovo */
+function cuInDubbio(p) { var pre = p.id + ':confirmar'; return Object.keys(PET.dubbio || {}).some(function (k) { return k.indexOf(pre) === 0; }); }
+function cuPiu(p, id, d) { if (cuInDubbio(p)) { PET.msg = '⏳ No sé si llegó: toca «Dar el regalo» de nuevo, sin cambiar el regalo.'; return; }
+  var e = (cuEleg(p) || []).filter(function (x) { return String(x.id) === String(id); })[0]; if (!e) return;
+  var s = cuSel(p), k = String(id), v = (s[k] || 0) + d, tope = Math.max(0, Number(e.qty) || 1);
+  if (v < 0 || v > tope) return; if (d > 0 && (e.rol !== 'menu' && e.rol !== 'coctel' || cuUnitaRol(p, e.rol) >= cuMaxRol(p, e.rol))) return; s[k] = v; }   // il tetto è del suo ruolo
+function cuCard(p) {
+  var letta = PET.aperta === p.id, cons = cuConsumo(p), d = cuDati(p);
+  var h = '<div class="solic"><div class="h"><span class="pill bad">🎂 Cumpleaños</span> ' + esc(cuNombre(p)) + ' <small>Mesa ' + esc(p.mesa) + ' · hace ' + (p.min || 0) + '′</small></div>' +
+    (cons != null ? '<p>' + esc('Consumo ' + pesos(cons)) + '</p>' : '');
+  if (!letta) return h + '<p>Nadie lo pidió: la cuenta es de un socio en su semana de cumpleaños. El regalo espera tu firma.</p><button class="azione" data-a="petApri" data-k="' + esc(p.id) + '">Ver el cumpleaños</button></div>';
+  h += '<div class="riga" style="min-height:40px"><span><b style="color:var(--ok)">✓</b> Socio de La Lista, en su semana de cumpleaños<small>' + (d.semana_desde ? 'semana del ' + esc(cuDia(d.semana_desde)) + ' al ' + esc(cuDia(d.semana_hasta)) + ' · ' : '') + 'no usó su regalo en los últimos 12 meses: lo revisó el sistema</small></span></div>';
+  h += '<div class="riga" data-a="cuCarnet" data-k="' + esc(p.id) + '" style="cursor:pointer;min-height:44px"><span><b style="color:' + (CU.carnet[p.id] ? 'var(--ok)' : 'var(--ink3)') + '">' + (CU.carnet[p.id] ? '☑' : '☐') + '</b> <b>Vi el carnet</b><small>mira la fecha en el carnet, en la mesa: esto lo marcas tú</small></span></div>';
+  var el = cuEleg(p), s = cuSel(p);
+  h += '<div class="sub" style="margin-top:8px">El regalo: menú ' + cuUnitaRol(p, 'menu') + ' de ' + cuMaxRol(p, 'menu') + ' · cócteles ' + cuUnitaRol(p, 'coctel') + ' de ' + cuMaxRol(p, 'coctel') + '</div>';
+  h += el && el.length ? el.map(function (x) { var k = String(x.id), v = s[k] || 0;
+    return '<div class="riga" style="min-height:44px"><span>' + esc(x.nombre || k) + '<small>' + (x.rol === 'menu' ? 'menú · ' : x.rol === 'coctel' ? 'cóctel · ' : '') + pesos(x.precio) + (x.qty > 1 ? ' · hay ' + esc(x.qty) : '') + '</small></span>' +
+      '<span style="display:flex;align-items:center;gap:8px"><button class="azione" style="width:36px;min-height:36px;padding:0;margin:0" data-a="cuMenos" data-k="' + esc(k) + '"' + (v ? '' : ' disabled') + '>−</button>' +
+      '<b class="num" style="min-width:16px;text-align:center">' + v + '</b><button class="azione" style="width:36px;min-height:36px;padding:0;margin:0" data-a="cuMas" data-k="' + esc(k) + '"' + (v < (Number(x.qty) || 1) && (x.rol === 'menu' || x.rol === 'coctel') && cuUnitaRol(p, x.rol) < cuMaxRol(p, x.rol) ? '' : ' disabled') + '>＋</button></span></div>'; }).join('')
+    : '<p class="vacio">El sistema no mandó los productos que se pueden regalar.</p>';
+  if (cons != null) { var reg = cuRegalo(p);
+    h += '<div class="riga"><span>🎁 Regalo</span><span class="st num">−' + pesos(reg) + '</span></div>' +
+      '<div class="riga"><span><b>Paga la mesa</b><small>con el total de cuando nació la solicitud: si piden más, se paga</small></span><span class="st num"><b>' + pesos(Math.max(0, cons - reg)) + '</b></span></div>' +
+      '<div class="riga"><span><small>La propina va sobre el total lleno (' + pesos(cons) + ')</small></span></div>';
+  }
+  var fa = cuFalta(p);
+  h += (PET.msg ? '<p style="color:' + (PET.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(PET.msg) + '</p>' : '') +
+    '<input id="petPin" class="azione" style="text-align:left;margin-top:8px" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN del JL"' + (PET.vuelo ? ' disabled' : '') + '>' +
+    '<button class="azione oro" data-a="cuSi"' + (fa || PET.vuelo ? ' disabled' : '') + '>' + (PET.vuelo ? '…' : fa ? esc(fa) : 'Dar el regalo') + '</button>' +
+    '<input id="cuMot" class="azione" style="text-align:left;margin-top:8px" type="text" maxlength="120" autocomplete="off" placeholder="Si no corresponde: ¿por qué? (lo lee ' + esc(p.chi_pide || 'el garzón') + ')" value="' + esc(CU.mot[p.id] || '') + '">' +
+    '<button class="azione" style="min-height:36px;padding:6px;font-size:11.5px;opacity:.8" data-a="cuNo"' + (PET.vuelo ? ' disabled' : '') + '>No corresponde</button></div>';
+  return h;
+}
+/* i due gesti: passano da petGesto (stesso PIN scritto ogni volta, stesso uid ripetuto, stesso esito), con i campi in più */
+function cuGesto(verbo) {
+  var p = (PET.lista || []).filter(function (x) { return x.id === PET.aperta; })[0]; if (!cuEs(p) || !cuOn() || p.stato !== 'pendiente') return;
+  if (verbo === 'confirmar') { var fa = cuFalta(p); if (fa) { PET.msg = '✋ ' + fa; jlPinta(true); return; }
+    var s = cuSel(p), items = Object.keys(s).filter(function (k) { return s[k] > 0; }).sort().map(function (k) { return { id: k, qty: s[k] }; });
+    return petGesto('confirmar', { items: items, vi_carnet: true }); }
+  var m = document.getElementById('cuMot'), mot = String((m && m.value) || '').trim(); CU.mot[p.id] = mot;
+  if (mot.length < 4) { PET.msg = '✋ Escribe por qué no corresponde: lo lee el garzón.'; jlPinta(true); return; }
+  return petGesto('rechazar', { motivo: mot });
+}
 /* la demo: una petición per tipo, e un bordo finto che risponde come `_peticion` */
 function petDemo(b) { if (b.verbo === 'leer') return { ok: true, borde: true, stato: 'pendiente' };
-  (JL_DEMO.peticiones || []).forEach(function (x) { if (x.id === b.peticion_id) x.stato = b.verbo === 'confirmar' ? 'confirmada' : 'rechazada'; });   /* [v0.5.3] la demo ricorda l'esito */ return { ok: true, borde: true, peticion_id: b.peticion_id, stato: b.verbo === 'confirmar' ? 'confirmada' : 'rechazada' }; }
+  var rg = null;
+  (JL_DEMO.peticiones || []).forEach(function (x) { if (x.id !== b.peticion_id) return; x.stato = b.verbo === 'confirmar' ? 'confirmada' : 'rechazada';   /* [v0.5.3] la demo ricorda l'esito */
+    if (x.tipo === 'cumple' && b.verbo === 'confirmar') {   // [v0.6.100 · #125] come il bordo: `regalo {monto, productos}` nella risposta
+      var E = {}; ((x.cumple && x.cumple.elegibles) || []).forEach(function (e) { E[e.id] = e; }); var pr = [], mo = 0;
+      (b.items || []).forEach(function (it) { var e = E[it.id]; for (var i = 0; e && i < (it.qty || 0); i++) { pr.push({ id: e.id, nombre: e.nombre, precio: e.precio, rol: e.rol }); mo += e.precio; } });
+      rg = { monto: mo, productos: pr }; } });
+  return Object.assign({ ok: true, borde: true, peticion_id: b.peticion_id, stato: b.verbo === 'confirmar' ? 'confirmada' : 'rechazada' }, rg ? { esito: 'scritto', regalo: rg } : {}); }
 /* ═══ [v0.5.0 · S2 di 🎨] LA TESTATA DELLA V50 (demo `updateDock`, r.1137-1153) ═══
    A sinistra «‹ Volver» quando c'è un dettaglio. A destra, SOLO in Servicio: il badge 86 (🚫 0 grigio, rosso col numero; tocca → Local) e il
    campanello 🔔 col numero delle solicitudes pendientes (il numero solo se ce n'è almeno una; tocca → la lista). La venta in testata non c'è più.
@@ -1372,7 +1475,8 @@ function detalle(gi, m) {
      (cosa esce, il motivo) e sblocca il campo «PIN del JL» e il bottone; prima di leggere sono spenti. «Rechazar» resta, piccolo, sotto
      (decisione del 🎛, differenza dichiarata ad Alberto). */
   var sol = '';
-  if (p) {
+  if (p && cuEs(p)) sol = cuCard(p);   // [v0.6.100 · #125 card ⑤] il cumpleaños ha la sua card (petMesas lo porta solo a leva accesa)
+  else if (p) {
     var letta = PET.aperta === p.id, dentro = '';
     if (letta && p.tipo === 'eliminar') { var es = petEsce(p, PET.ped[String(p.pedido_uuid)]); dentro = es.length ? es.map(function (z) { return '<div class="riga"><span>' + z.q + ' × ' + esc(z.n) + '</span><span class="st">sale</span></div>'; }).join('') : '<p class="vacio">No veo el pedido en la sala de ahora: puede que ya haya cambiado.</p>'; }
     else if (letta && p.descuento) dentro = petEsFam(p) ? '<p>Autorizada: la mesa queda en $0</p>' : '<p>Autorizado: cobra ' + pesos(p.descuento.monto) + '</p>';   // [v0.6.10]
@@ -3759,6 +3863,10 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'petChiudi') { PET.aperta = null; PET.msg = ''; jlPinta(true); }
   else if (a === 'petSi') { petGesto('confirmar'); }
   else if (a === 'petNo') { petGesto('rechazar'); }
+  else if (a === 'cuCarnet') { var cpk = el.getAttribute('data-k'); if (!cuInDubbio({ id: cpk })) CU.carnet[cpk] = !CU.carnet[cpk]; PET.msg = ''; jlPinta(true); }   // [v0.6.100 · #125 card ⑤]
+  else if (a === 'cuMas' || a === 'cuMenos') { var cpp = (PET.lista || []).filter(function (x) { return x.id === PET.aperta; })[0]; if (cuEs(cpp)) { PET.msg = ''; cuPiu(cpp, el.getAttribute('data-k'), a === 'cuMas' ? 1 : -1); jlPinta(true); } }
+  else if (a === 'cuSi') { cuGesto('confirmar'); }
+  else if (a === 'cuNo') { cuGesto('rechazar'); }
   else if (a === 'cjAbre') { var me = el.getAttribute('data-k'), m = ((CJ.st && CJ.st.meseros) || []).filter(function (x) { return x.mesero === me; })[0];
     if (m) { CJ.msg = ''; CJ.ret = { mesero: m.mesero, att: m, uid: CJ.dubbio[m.mesero] || cjUid('CJ-RIT'), monto: '', conf: 0, confOk: 0 }; jlPinta(); } }
   else if (a === 'cjRet') { if (CJ.ret) { var mi = document.getElementById('cjMonto'); if (mi) CJ.ret.monto = mi.value; } cjRetEnviar(); }
@@ -3841,7 +3949,10 @@ var JL_DEMO = {
   qr_espera: [{ uuid: 'q1', mesa: '84', ts: _o - 3 * 60000, total: 9800, productos: [], motivo: 'mesa_libre' }],
   peticiones: [{ id: 'pet-demo-1', tipo: 'eliminar', stato: 'pendiente', mesa: '79', chi_pide: 'Gabriel', ts: _o - 2 * 60000, min: 2, pedido_uuid: 'p1',
       items: [{ id: 'BKS-PIS-001', qty: 1 }, { id: 'BKS-COC-020', qty: 1 }], motivo: 'no_le_gusto' },
-    { id: 'pet-demo-2', tipo: 'descuento', stato: 'pendiente', mesa: '61', chi_pide: 'Diego', ts: _o - 1 * 60000, min: 1, codigo: 'falabella', clase: 'convenio', pct: 20, etiqueta: 'Banco Falabella' }],
+    { id: 'pet-demo-2', tipo: 'descuento', stato: 'pendiente', mesa: '61', chi_pide: 'Diego', ts: _o - 1 * 60000, min: 1, codigo: 'falabella', clase: 'convenio', pct: 20, etiqueta: 'Banco Falabella' },
+    { id: 'pet-demo-3', tipo: 'cumple', stato: 'pendiente', mesa: '81', chi_pide: 'Gabriel', ts: _o - 1 * 60000, min: 1, conto_id: 'CONTO-DEMO-81',   // [v0.6.100 · #125] si vede solo con ?demo=1&cumple=1; numeri d'esempio
+      cumple: { socio: { miembro_id: 'demo-socio', nombre_visible: 'Camila' }, semana_desde: '2026-12-14', semana_hasta: '2026-12-20', max: { menu: 1, coctel: 3 },
+        elegibles: [{ id: 'BKS-NOC-001', nombre: 'Menú de la Noche', precio: 20990, qty: 1, rol: 'menu' }, { id: 'BKS-COC-020', nombre: 'Pisco sour', precio: 5200, qty: 2, rol: 'coctel' }, { id: 'BKS-COC-031', nombre: 'Mojito', precio: 5900, qty: 1, rol: 'coctel' }] } }],
   anfitriona: { plazas: [{ plaza: 'Aurora A', mesas: [{ mesa: '79', pax: 2, desde_iso: new Date(_o - 58 * 60000).toISOString() }, { mesa: '81', pax: 4, desde_iso: new Date(_o - 40 * 60000).toISOString() }] }] },
   meseros: {
     gabriel: { ok: true, nombre: 'Gabriel', plazas: ['Aurora A', 'Aurora B'],
