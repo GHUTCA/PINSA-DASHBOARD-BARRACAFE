@@ -13,9 +13,12 @@
        GET /socios/luz?loc=&q=   (LUZ_V1_ON / LUZ_B_ON) → { estado, texto, fuente, datos_al, valor, leido_ts } de pinsita.ale_luz
          · q=venta_semana (31) → valor {desde, hasta, venta, pagos, propina}
          · q=proyeccion_mes (36) → valor {mes, al, dia, dias_mes, venta, meta, lineal, por_dia_semana, pct_lineal, pct_dia_semana}
-     La testata: Día = soci_hoy.venta · OBJ 1 de soci_meta_dia · tendencia venta_sp (mismo día de la semana pasada, a esta hora).
-       Sem = venta_semana (31); objetivo y tendencia: próximamente. Mes = proyeccion_mes (36): venta · meta vigente · proyección lineal;
-       si la 36 no responde, venta y meta de soci_mes. Año: próximamente.
+     La testata (v0.1.1: cada barra en UNA medida, nunca dos mezcladas):
+       Día = COBRADO: soci_hoy.venta · tendencia soci_hoy.venta_sp (mismo día de la semana pasada, a esta hora). El objetivo del día es de
+         CONSUMO (soci_meta_dia OBJ 1/2): no se compara aquí, la barra dice «objetivo en consumo · ver Métricas» (allí, consumo contra consumo).
+       Sem = COBRADO: venta_semana (31) = Σ pagos_vigentes.monto; objetivo y tendencia: próximamente.
+       Mes = Σ pagos_vigentes.monto: proyeccion_mes (36) venta · meta_venta vigente (misma medida, faro_pg.mjs r.88) · proyección lineal;
+         si la 36 no responde, la acumulada dice «sin dato» (las boletas de soci_mes no se mezclan). Año: próximamente.
      El colibrí-semáforo: desvío = venta / venta_sp − 1 · ≥ 0 turquesa · entre 0 y −10% amarillo · bajo −10% rojo · sin venta_sp neutro.
      Alarmas: APAGADAS (D-727 13:52): sin panel, sin badge.
      N1: nada espera la red. Cada lectura se guarda en el teléfono con su hora y se dibuja al abrir, marcada «leído HH:MM»; la red llega detrás.
@@ -85,6 +88,7 @@ button{font:inherit;color:inherit}
 .b3 .sin{font-size:11px;color:var(--crema);font-style:italic;letter-spacing:0;text-transform:none;border:1px dashed rgba(243,234,216,.35);border-radius:6px;padding:0 6px;white-space:nowrap}
 .b3.vacia .t{background:none;border-top:1px dashed rgba(243,234,216,.3);height:0}
 .b3.vacia .t i{display:none}
+.b3 button.sin{background:none;cursor:pointer;font:inherit;font-size:11px;font-style:italic}
 .leido{font-size:10.5px;color:var(--gris);margin-top:-2px;min-height:14px}
 .frase{position:relative;font-size:13.5px;margin:8px 0 0;color:var(--crema)}
 .frase b{color:var(--sema)}
@@ -268,7 +272,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   <section class="pane" id="p-gra"><div id="gra"></div></section>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.0 · 15-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button></footer>
+    <br><span id="ver">app_ale v0.1.1 · 15-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button></footer>
 </main>
 
 <div class="barra" id="barra"><form id="f" autocomplete="off">
@@ -388,10 +392,15 @@ function b3(cl, etq, valor, ancho, sinTxt){
   if (valor == null) return '<div class="b3 ' + cl + ' vacia"><div class="l"><span>' + etq + '</span><span class="sin">' + esc(sinTxt || 'sin dato') + '</span></div><div class="t"><i></i></div></div>';
   return '<div class="b3 ' + cl + '"><div class="l"><span>' + etq + '</span><b>' + valor + '</b></div><div class="t"><i style="width:' + Math.max(1.5, Math.min(100, ancho)).toFixed(1) + '%"></i></div></div>';
 }
+/* o puede ser un número (misma medida que a y t) o {texto, tab}: un objetivo en OTRA medida, que no se compara ni entra en la escala */
 function tres(a, o, t, fmt, sinO, sinT, etqT){
-  var top = Math.max(a || 0, o || 0, t || 0) || 1;
+  var on = typeof o === 'number' ? o : null;
+  var top = Math.max(a || 0, on || 0, t || 0) || 1;
+  var bo = (o && typeof o === 'object')
+    ? '<div class="b3 o vacia"><div class="l"><span>Objetivo</span><button type="button" class="sin" data-tab="' + esc(o.tab) + '">' + esc(o.texto) + '</button></div><div class="t"><i></i></div></div>'
+    : b3('o', 'Objetivo', on == null ? null : fmt(on), (on || 0) / top * 100, sinO);
   return b3('v', 'Acumulada', a == null ? null : fmt(a), (a || 0) / top * 100, 'sin dato')
-    + b3('o', 'Objetivo', o == null ? null : fmt(o), (o || 0) / top * 100, sinO)
+    + bo
     + b3('d', etqT || 'Tendencia', t == null ? null : fmt(t), (t || 0) / top * 100, sinT);
 }
 function sello(o){ if (!o) return ''; var ts = tsDe(o); return (ts ? 'leído ' + hhmm(ts) : '') + (o.red ? ' · ' + o.red : ''); }
@@ -408,8 +417,9 @@ function pintaTestata(){
   }
   var set = $('set'), ld = $('leido'), html = '', lt = '';
   if (PER === 'dia') {
-    var o1 = obj1Hoy();
-    html = tres(h ? num(h.venta) : null, o1 ? o1.obj1 : null, h ? num(h.venta_sp) : null, peso, 'sin meta del día', 'sin tendencia');
+    /* v0.1.1 · D-727 (vertice 14:1x, ROSSO del limite 1): Día va TUTTO in cobrado (soci_hoy.venta · soci_hoy.venta_sp). La meta del giorno (OBJ 1/2)
+       è in CONSUMO (soci_meta_dia) e la settimana prima in consumo non esiste: qui non si confronta, si rimanda a Métricas («Metas del día»). */
+    html = tres(h ? num(h.venta) : null, { texto: 'objetivo en consumo · ver Métricas', tab: 'met' }, h ? num(h.venta_sp) : null, peso, '', 'sin tendencia');
     lt = sello(S.hoy);
   } else if (PER === 'sem') {
     var vs = S.sem && S.sem.res && S.sem.res.valor, sv = vs ? num(vs.venta) : null;
@@ -417,7 +427,9 @@ function pintaTestata(){
     lt = (vs && vs.desde ? 'del ' + dm(vs.desde) + ' al ' + dm(vs.hasta) + ' · ' : '') + sello(S.sem);
   } else if (PER === 'mes') {
     var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
-    var a = pv ? num(pv.venta) : (m ? m.vendido : null), ob = pv && num(pv.meta) != null ? num(pv.meta) : (m ? m.meta : null), tl = pv ? num(pv.lineal) : null;
+    /* v0.1.1 · una medida sola: proyeccion_venta_mes = Σ pagos_vigentes.monto (con IVA, sin propina) y la meta_venta de soci_meta_vigente, que es la
+       misma medida (REPARTI/FARO/faro_pg.mjs r.88-89). Las boletas de soci_mes NO entran en la barra: si la 36 no responde, la acumulada dice «sin dato». */
+    var a = pv ? num(pv.venta) : null, ob = pv && num(pv.meta) != null ? num(pv.meta) : (m ? m.meta : null), tl = pv ? num(pv.lineal) : null;
     html = tres(a, ob, tl, mill, 'sin meta del mes', 'sin proyección', 'Proyección');
     lt = pv ? (pv.al ? 'al ' + dm(pv.al) + ' · ' : '') + sello(S.proy) : sello(S.mes);
   } else {
@@ -487,9 +499,9 @@ function pintaMetricas(){
   var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
   if (pv || m) {
     var mesTxt = MESES[+diaOperativoHoy().slice(5, 7) - 1];
-    var ven = pv ? num(pv.venta) : m.vendido, met = pv && num(pv.meta) != null ? num(pv.meta) : (m ? m.meta : null);
+    var ven = pv ? num(pv.venta) : null, met = pv && num(pv.meta) != null ? num(pv.meta) : (m ? m.meta : null);
     out += '<div class="card"><h3>' + esc(mesTxt) + (met != null ? ' · meta ' + mill(met) : ' · sin meta en el sistema') + '</h3>'
-      + '<div class="big">' + (ven == null ? '—' : mill(ven)) + ' <span class="mute" style="font-weight:400">' + (pv && pv.al ? 'al ' + esc(dm(pv.al)) : 'días cerrados') + '</span></div>';
+      + '<div class="big">' + (ven == null ? '—' : mill(ven)) + ' <span class="mute" style="font-weight:400">' + (pv && pv.al ? 'al ' + esc(dm(pv.al)) : 'sin respuesta de LUZ todavía') + '</span></div>';
     if (ven != null && met > 0) out += '<div class="mute">' + Math.round(ven / met * 100) + '% de la meta</div>';
     if (pv) {
       if (num(pv.lineal) != null) out += '<div class="row"><span>Proyección lineal</span><b>' + mill(num(pv.lineal)) + (num(pv.pct_lineal) != null ? ' · ' + String(pv.pct_lineal).replace('.', ',') + '%' : '') + '</b></div>';
