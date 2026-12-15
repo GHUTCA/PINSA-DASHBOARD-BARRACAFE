@@ -22,10 +22,15 @@
      El colibrí-semáforo: desvío = venta / venta_sp − 1 · ≥ 0 turquesa · entre 0 y −10% amarillo · bajo −10% rojo · sin venta_sp neutro.
      Alarmas: APAGADAS (D-727 13:52): sin panel, sin badge.
      N1: nada espera la red. Cada lectura se guarda en el teléfono con su hora y se dibuja al abrir, marcada «leído HH:MM»; la red llega detrás.
-     LUZ se presenta al tocar la estrella; la presentación vista se guarda con su versión (PRES_VER): una versión nueva hace brillar la estrella.
+     LUZ se presenta al abrir (la tarjeta de Pregúntale) y al tocar la estrella; la presentación vista se guarda con su versión (PRES_VER): una versión nueva hace brillar la estrella.
      v0.1.2 (15-dic, rojo del 15:32): cura 0 · sesión sin firma / vencida / 401 → al login, nunca barras vacías · 403 y leva_spenta de LUZ → «Entrar con otro usuario» ·
        cada vacío dice por qué (código) · diagnóstico en el pie · el micrófono dice en qué está (onstart/onaudiostart/onspeechstart, aviso a los 4 s) ·
-       Sem · Tendencia = valor.venta_sp cuando el borde la mande. -->
+       Sem · Tendencia = valor.venta_sp cuando el borde la mande.
+     v0.1.2, segundo commit (rojo del banco d59cfd2 + vertice 15:49/15:55): al salir una lectura también Métricas y Gráficos dicen «Leyendo…»
+       (y se pintan al cambiar de pestaña) · un micrófono colgado (sin onstart en 4 s) se descarta al tocar otra vez y se enciende uno nuevo ·
+       la tarjeta «Hola, soy LUZ» sólo al abrir: se cierra sola a los 6 s, a la primera pregunta o al primer toque; la estrella la vuelve a abrir ·
+       Sem: valor.feriados_sp / feriados_hoy se dicen junto a la tendencia, y con feriado una tendencia negativa no pinta la barra en rojo ·
+       el aviso de acceso dice el rol, nunca el nombre del usuario. -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -93,6 +98,8 @@ button{font:inherit;color:inherit}
 .b3.vacia .t i{display:none}
 .b3 button.sin{background:none;cursor:pointer;font:inherit;font-size:11px;font-style:italic}
 .b3 .sin.por{white-space:normal;text-align:right}   /* v0.1.2: el «por qué» de una barra vacía puede ir en dos líneas */
+.b3 .fer{font-size:10.5px;color:var(--luz);text-align:right;margin-top:1px;line-height:1.3}   /* v0.1.2 · el feriado, junto al número de la tendencia */
+.b3.v.neutra .t i{background:var(--crema);box-shadow:none}   /* v0.1.2 · con feriado, una tendencia negativa no pinta rojo */
 .leido{font-size:10.5px;color:var(--gris);margin-top:-2px;min-height:14px}
 .frase{position:relative;font-size:13.5px;margin:8px 0 0;color:var(--crema)}
 .frase b{color:var(--sema)}
@@ -260,7 +267,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
 
 <main>
   <section class="pane on" id="p-pr">
-    <div class="hola"><svg aria-hidden="true"><use href="#luzfig"/></svg>
+    <div class="hola hidden" id="hola"><svg aria-hidden="true"><use href="#luzfig"/></svg>
       <p><b>Hola, soy LUZ.</b> Pregúntame con tu voz o escríbeme: leo los números del local y te digo de dónde salen.
       <small>La pregunta nueva queda arriba; las anteriores bajan.</small></p></div>
     <div id="chat"></div>
@@ -437,20 +444,31 @@ function colorSemaforo(){
   var d = v / sp - 1;
   return { c: d >= 0 ? 'var(--cyan)' : (d >= -0.10 ? 'var(--amar)' : 'var(--rojo)'), d: d, v: v };
 }
-function b3(cl, etq, valor, ancho, sinTxt){
-  if (valor == null) return '<div class="b3 ' + cl + ' vacia"><div class="l"><span>' + etq + '</span><span class="sin por">' + esc(sinTxt || 'sin dato') + '</span></div><div class="t"><i></i></div></div>';
-  return '<div class="b3 ' + cl + '"><div class="l"><span>' + etq + '</span><b>' + valor + '</b></div><div class="t"><i style="width:' + Math.max(1.5, Math.min(100, ancho)).toFixed(1) + '%"></i></div></div>';
+/* v0.1.2 · nota: una línea bajo el número (el feriado de la tendencia), ya escapada; '' = nada */
+function b3(cl, etq, valor, ancho, sinTxt, nota){
+  var nt = nota ? '<div class="fer">' + nota + '</div>' : '';
+  if (valor == null) return '<div class="b3 ' + cl + ' vacia"><div class="l"><span>' + etq + '</span><span class="sin por">' + esc(sinTxt || 'sin dato') + '</span></div>' + nt + '<div class="t"><i></i></div></div>';
+  return '<div class="b3 ' + cl + '"><div class="l"><span>' + etq + '</span><b>' + valor + '</b></div>' + nt + '<div class="t"><i style="width:' + Math.max(1.5, Math.min(100, ancho)).toFixed(1) + '%"></i></div></div>';
 }
-/* o puede ser un número (misma medida que a y t) o {texto, tab}: un objetivo en OTRA medida, que no se compara ni entra en la escala */
-function tres(a, o, t, fmt, sinO, sinT, etqT, sinA){
+/* o puede ser un número (misma medida que a y t) o {texto, tab}: un objetivo en OTRA medida, que no se compara ni entra en la escala.
+   v0.1.2 · x (opcional): {neutra: la Acumulada sin el color del semáforo, notaT: la nota bajo la Tendencia} */
+function tres(a, o, t, fmt, sinO, sinT, etqT, sinA, x){
+  x = x || {};
   var on = typeof o === 'number' ? o : null;
   var top = Math.max(a || 0, on || 0, t || 0) || 1;
   var bo = (o && typeof o === 'object')
     ? '<div class="b3 o vacia"><div class="l"><span>Objetivo</span><button type="button" class="sin" data-tab="' + esc(o.tab) + '">' + esc(o.texto) + '</button></div><div class="t"><i></i></div></div>'
     : b3('o', 'Objetivo', on == null ? null : fmt(on), (on || 0) / top * 100, sinO);
-  return b3('v', 'Acumulada', a == null ? null : fmt(a), (a || 0) / top * 100, sinA || 'sin dato')
+  return b3(x.neutra ? 'v neutra' : 'v', 'Acumulada', a == null ? null : fmt(a), (a || 0) / top * 100, sinA || 'sin dato')
     + bo
-    + b3('d', etqT || 'Tendencia', t == null ? null : fmt(t), (t || 0) / top * 100, sinT);
+    + b3('d', etqT || 'Tendencia', t == null ? null : fmt(t), (t || 0) / top * 100, sinT, x.notaT || '');
+}
+/* v0.1.2 · los feriados que manda ale_luz (venta_semana): [{dia:'YYYY-MM-DD', nombre}] → '08-12' o '08-12 y 25-12'; nada válido → '' */
+function feriadosDe(arr){
+  if (!Array.isArray(arr)) return '';
+  var out = [];
+  arr.forEach(function(f){ var d = f && typeof f === 'object' ? dm(f.dia) : ''; if (d && out.indexOf(d) < 0) out.push(d); });
+  return out.join(' y ');
 }
 /* v0.1.2: con k, dice «actualizando…» mientras la red está en vuelo aunque no haya nada guardado */
 function sello(o, k){
@@ -481,7 +499,12 @@ function pintaTestata(){
     var vs = S.sem && S.sem.res && S.sem.res.valor, sv = vs ? num(vs.venta) : null;
     /* v0.1.2 · la tendencia de Sem: valor.venta_sp (semana pasada al mismo día y hora, cobrado, misma fuente) cuando el borde la mande; si falta, «próximamente» */
     var ssp = vs ? num(vs.venta_sp) : null;
-    html = tres(sv, null, ssp, mill, 'próximamente', 'próximamente', null, sv == null ? porque('sem').c : null);
+    /* v0.1.2 · vertice 15:49 «un número que engaña no sale mudo»: el feriado se dice junto a la tendencia, y una tendencia negativa
+       con feriado en una de las dos semanas no pinta la barra con el color del semáforo (que puede ser rojo): neutra. Sin los campos, como antes. */
+    var fsp = vs ? feriadosDe(vs.feriados_sp) : '', fhoy = vs ? feriadosDe(vs.feriados_hoy) : '';
+    var notaT = [fsp ? 'la semana pasada incluye feriado ' + fsp : '', fhoy ? 'esta semana incluye feriado ' + fhoy : ''].filter(Boolean).map(esc).join('<br>');
+    html = tres(sv, null, ssp, mill, 'próximamente', 'próximamente', null, sv == null ? porque('sem').c : null,
+      { neutra: !!(fsp || fhoy) && sv != null && ssp != null && sv < ssp, notaT: notaT });
     lt = (vs && vs.desde ? 'del ' + dm(vs.desde) + ' al ' + dm(vs.hasta) + ' · ' : '') + (ssp != null ? 'tendencia: semana pasada al mismo día y hora · ' : '') + sello(S.sem, 'sem');
   } else if (PER === 'mes') {
     var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
@@ -506,7 +529,9 @@ function leer(clave, ruta, ok){
   var n = N[clave] = (N[clave] || 0) + 1;
   VUELO[clave] = true;
   if (S[clave]) S[clave].red = 'actualizando…';
-  pintaTestata();
+  /* v0.1.2 · rojo del banco d59cfd2 (afirmación 4): la salida de una lectura se pinta en TODO lo que la muestra, no sólo en la testata:
+     sin esto Métricas y Gráficos, sin nada guardado, decían «falta la sesión» hasta 12 s mientras la sesión estaba bien y la red leía */
+  pintaTestata(); pintaMetricas(); pintaGraficos();
   return pedir(ruta).then(function(res){
     if (n !== N[clave]) return;
     if (ok && !ok(res)) throw { code: 'forma', det: formaDe(res) };
@@ -533,7 +558,8 @@ function avisa(t, otroUsuario){
 var VENCIDA = false, SIN_ACCESO = false, MOTIVO_KEY = 'app_ale_motivo';
 function esVencida(c){ return c === 'firma' || /^firma_/.test(c) || c === 'http_401'; }
 function esSinAcceso(c, deLuz){ return c === 'cargo_no_autorizado' || c === 'local_fuera_de_alcance' || c === 'http_403' || (deLuz && (c === 'leva_spenta' || c === 'http_404')); }
-function quienSoy(){ var s = SESION || (window.PinsitaAuth && PinsitaAuth.sesion()); return s ? (String(s.user || '¿?') + ' (' + String(s.role || '¿?').toUpperCase() + ')') : 'un usuario sin sesión'; }
+/* v0.1.2 · el aviso dice el ROL, nunca el nombre del usuario (dato personal fuera de la pantalla y de las fotos) */
+function entraste(){ var s = SESION || (window.PinsitaAuth && PinsitaAuth.sesion()); return s ? 'Entraste con rol ' + String(s.role || '¿?').toUpperCase() : 'Entraste sin sesión'; }
 function sesionVencida(){
   if (VENCIDA) return; VENCIDA = true;
   avisa('Tu sesión venció, vuelve a entrar con tu PIN.');
@@ -543,7 +569,7 @@ function sesionVencida(){
 }
 function sinAcceso(c){
   if (SIN_ACCESO || VENCIDA) return; SIN_ACCESO = true;
-  avisa('Entraste como ' + quienSoy() + ': ese acceso no incluye esta parte (' + c + ').', true);
+  avisa(entraste() + ': ese acceso no incluye esta parte (' + c + ').', true);
 }
 function sesionRota(c, deLuz){ if (esVencida(c)) sesionVencida(); else if (esSinAcceso(c, deLuz)) sinAcceso(c); }
 function leerTodo(){
@@ -723,6 +749,7 @@ function eligeCandidato(b){
 function guardadaQ(q){ return lee('luz:' + q); }
 function preguntar(q, etiqueta, esTarjeta){
   q = String(q || '').trim(); if (!q) return Promise.resolve(false);
+  cierraHola();   // v0.1.2 · la primera pregunta cierra la tarjeta de LUZ (también la que llega sola de la voz)
   tab('pr');
   var el = turno(etiqueta || q);
   window.scrollTo({ top: $('chat').getBoundingClientRect().top + window.pageYOffset - 70, behavior: 'smooth' });
@@ -789,11 +816,12 @@ function escuchar(){
   rec.yoParo = function(){ yoParo = true; };
   inp.placeholder = 'Encendiendo el micrófono…';   // v0.1.2: el botón se pone rojo sólo cuando el micrófono de verdad escucha (onstart/onaudiostart)
   /* v0.1.2 · sólo feedback: si en 4 s no llega ni onstart ni onend, se dice que el micrófono no se encendió (no se corta nada) */
-  var encendido = false;
+  var encendido = false, este = rec;
   if (vozVigia) clearTimeout(vozVigia);
-  vozVigia = setTimeout(function(){ vozVigia = null; if (!encendido) { vozEvento('sin onstart en 4 s'); mic.classList.remove('on');
+  /* v0.1.2 · el colgado queda marcado: el próximo toque lo descarta y enciende uno nuevo (el aviso dice «vuelve a tocar el micrófono») */
+  vozVigia = setTimeout(function(){ vozVigia = null; if (!encendido) { este.colgado = true; vozEvento('sin onstart en 4 s'); mic.classList.remove('on');
     vozDice('El micrófono no se encendió. En Chrome: toca el candado junto a la dirección → Permisos → Micrófono → Permitir, y vuelve a tocar el micrófono. O usa el micrófono del teclado para dictar la pregunta.', true); } }, VOZ_PLAZO);
-  function teEscucho(ev){ vozEvento(ev); if (!encendido) { encendido = true; if (vozVigia) { clearTimeout(vozVigia); vozVigia = null; } } mic.classList.add('on'); inp.placeholder = 'Te escucho…'; vozDice('Te escucho: habla ahora', true); }
+  function teEscucho(ev){ vozEvento(ev); este.colgado = false; if (!encendido) { encendido = true; if (vozVigia) { clearTimeout(vozVigia); vozVigia = null; } } mic.classList.add('on'); inp.placeholder = 'Te escucho…'; vozDice('Te escucho: habla ahora', true); }
   rec.onstart = function(){ teEscucho('onstart'); };
   rec.onaudiostart = function(){ teEscucho('onaudiostart'); };
   rec.onspeechstart = function(){ vozEvento('onspeechstart'); vozDice('Te oigo…', true); };
@@ -817,8 +845,16 @@ function escuchar(){
 mic.addEventListener('click', function(){
   if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; }
   if (!SR) { vozEvento('sin SpeechRecognition'); avisoVoz('sin_voz'); return; }
+  /* v0.1.2 · un reconocedor colgado (ni onstart ni onend en 4 s) no se «para»: se descarta sin que sus eventos tardíos toquen nada,
+     y este toque enciende uno nuevo, igual que el primero (antes sólo se llamaba stop() y no pasaba nada) */
+  var descartado = false;
+  if (rec && rec.colgado) {
+    var viejo = rec; rec = null; descartado = true;
+    viejo.onstart = viejo.onaudiostart = viejo.onspeechstart = viejo.onresult = viejo.onerror = viejo.onend = null;
+    try { if (viejo.abort) viejo.abort(); } catch (e) {}
+  }
   if (rec) { vozEvento('tap para parar'); rec.yoParo(); rec.stop(); return; }
-  vozEvento('tap'); vozEl = null; vozDice('Encendiendo el micrófono…', false);   // v0.1.2: un turno en el chat al instante
+  vozEvento(descartado ? 'tap · descarté el colgado' : 'tap'); vozEl = null; vozDice('Encendiendo el micrófono…', false);   // v0.1.2: un turno en el chat al instante
   escuchar();
 });
 $('f').addEventListener('submit', function(ev){ ev.preventDefault(); var v = inp.value; inp.value = ''; inp.blur(); preguntar(v); });
@@ -828,6 +864,8 @@ function tab(t){
   var bs = $('tabs').querySelectorAll('button'); for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tab') === t);
   ['pr', 'pre', 'met', 'gra'].forEach(function(x){ $('p-' + x).classList.toggle('on', x === t); });
   $('barra').classList.toggle('hidden', t === 'met' || t === 'gra');
+  if (t === 'met') pintaMetricas();   // v0.1.2 · la pestaña se abre con el estado de AHORA (leyendo, falló, guardado), no con el de la última llegada
+  if (t === 'gra') pintaGraficos();
 }
 document.addEventListener('click', function(ev){
   var b = ev.target.closest && ev.target.closest('button'); if (!b) return;
@@ -840,7 +878,18 @@ document.addEventListener('click', function(ev){
 });
 function presVista(){ try { return localStorage.getItem(PRES_KEY + PRES_VER) === 'vista'; } catch (e) { return false; } }
 function estrella(){ $('estrella').classList.toggle('nueva', !presVista()); }
-$('estrella').addEventListener('click', function(){ $('pres').classList.remove('hidden'); $('presOk').focus(); });
+/* v0.1.2 · la tarjeta «Hola, soy LUZ» (Alberto 15:55, «ensucia la app en uso»): se muestra SÓLO al abrir la app (arranca) y se cierra sola
+   a los 6 s, a la primera pregunta o al primer toque en cualquier parte; la estrella la vuelve a abrir. Está en el flujo de Pregúntale,
+   arriba del chat: nunca tapa el micrófono ni la casilla (la barra es fija abajo). Un toque cuenta en «click», no en «pointerdown»:
+   cerrarla mueve el chat hacia arriba, y en pointerdown el dedo terminaría sobre otro botón. */
+var HOLA_MS = 6000, holaT = null;
+function abreHola(){ $('hola').classList.remove('hidden'); if (holaT) clearTimeout(holaT); holaT = setTimeout(cierraHola, HOLA_MS); }
+function cierraHola(){ if (holaT) { clearTimeout(holaT); holaT = null; } $('hola').classList.add('hidden'); }
+document.addEventListener('click', function(ev){ if (ev.target && ev.target.closest && ev.target.closest('#estrella')) return; cierraHola(); }, true);
+$('estrella').addEventListener('click', function(){
+  tab('pr'); abreHola(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  try { localStorage.setItem(PRES_KEY + PRES_VER, 'vista'); } catch (e) {} estrella();   // la presentación vista: la estrella deja de brillar
+});
 function cierraPres(){ $('pres').classList.add('hidden'); try { localStorage.setItem(PRES_KEY + PRES_VER, 'vista'); } catch (e) {} estrella(); }
 $('presOk').addEventListener('click', cierraPres);
 $('pres').addEventListener('click', function(ev){ if (ev.target === $('pres')) cierraPres(); });
@@ -880,7 +929,7 @@ function arranca(ses){
   var rol = String(ses && ses.role || '').toUpperCase();
   $('quien').textContent = rol + ' · ' + LOC;
   if (CARGOS.indexOf(rol) < 0) {
-    avisa('Entraste como ' + quienSoy() + ': esta app es sólo para los socios.', true);
+    avisa(entraste() + ': esta app es sólo para los socios.', true);
     $('barra').classList.add('hidden'); var xs = $('barra').querySelectorAll('input,button'); for (var i = 0; i < xs.length; i++) xs[i].disabled = true;
     pintaDiag();
     return;
@@ -890,6 +939,7 @@ function arranca(ses){
   var mot = null; try { mot = sessionStorage.getItem(MOTIVO_KEY); sessionStorage.removeItem(MOTIVO_KEY); } catch (e) {}
   if (mot) $('aviso').classList.add('hidden');   // la sesión nueva vale: el aviso de la vencida se va
   SESION = ses; ULTIMA = Date.now(); leerTodo();
+  abreHola();   // v0.1.2 · la tarjeta de LUZ: sólo al abrir la app, con una sesión que sirve
 }
 if (!window.PinsitaAuth) { avisa('No se pudo cargar el acceso (pinsita_auth.js).'); return; }
 var ses0 = PinsitaAuth.sesion();
