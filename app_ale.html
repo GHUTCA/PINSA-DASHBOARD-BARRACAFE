@@ -22,7 +22,10 @@
      El colibrí-semáforo: desvío = venta / venta_sp − 1 · ≥ 0 turquesa · entre 0 y −10% amarillo · bajo −10% rojo · sin venta_sp neutro.
      Alarmas: APAGADAS (D-727 13:52): sin panel, sin badge.
      N1: nada espera la red. Cada lectura se guarda en el teléfono con su hora y se dibuja al abrir, marcada «leído HH:MM»; la red llega detrás.
-     LUZ se presenta al tocar la estrella; la presentación vista se guarda con su versión (PRES_VER): una versión nueva hace brillar la estrella. -->
+     LUZ se presenta al tocar la estrella; la presentación vista se guarda con su versión (PRES_VER): una versión nueva hace brillar la estrella.
+     v0.1.2 (15-dic, rojo del 15:32): cura 0 · sesión sin firma / vencida / 401 → al login, nunca barras vacías · 403 y leva_spenta de LUZ → «Entrar con otro usuario» ·
+       cada vacío dice por qué (código) · diagnóstico en el pie · el micrófono dice en qué está (onstart/onaudiostart/onspeechstart, aviso a los 4 s) ·
+       Sem · Tendencia = valor.venta_sp cuando el borde la mande. -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -89,11 +92,13 @@ button{font:inherit;color:inherit}
 .b3.vacia .t{background:none;border-top:1px dashed rgba(243,234,216,.3);height:0}
 .b3.vacia .t i{display:none}
 .b3 button.sin{background:none;cursor:pointer;font:inherit;font-size:11px;font-style:italic}
+.b3 .sin.por{white-space:normal;text-align:right}   /* v0.1.2: el «por qué» de una barra vacía puede ir en dos líneas */
 .leido{font-size:10.5px;color:var(--gris);margin-top:-2px;min-height:14px}
 .frase{position:relative;font-size:13.5px;margin:8px 0 0;color:var(--crema)}
 .frase b{color:var(--sema)}
 .frase small{display:block;font-size:11px;color:var(--gris)}
 .aviso{position:relative;margin-top:8px;font-size:12px;color:#ffd9c7;background:rgba(229,72,77,.14);border:1px solid rgba(229,72,77,.35);border-radius:10px;padding:6px 10px}
+.aviso .otro{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;color:var(--negro);background:var(--crema);border:0;border-radius:999px;padding:4px 12px;cursor:pointer}
 .tabs{display:flex;gap:2px;margin-top:12px;position:relative}
 .tabs button{flex:1;text-align:center;padding:8px 2px 9px;font-size:12px;line-height:1.2;font-weight:700;color:var(--gris);border-radius:10px 10px 0 0;cursor:pointer;background:none;border:0}
 .tabs button.on{background:var(--bg);color:var(--ink)}
@@ -187,6 +192,10 @@ th:first-child,td:first-child{text-align:left}
 
 footer{font-size:11.5px;color:var(--mute);margin:18px 2px 0;line-height:1.5}
 footer button{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:11.5px}
+/* v0.1.2 · el diagnóstico: chico, gris, se abre con un toque; sin datos personales ni firma */
+.diag{margin-top:10px;color:var(--mute)}
+.diag summary{cursor:pointer;font-size:11px}
+.diag pre{margin:6px 0 0;font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:var(--mute)}
 
 /* la presentación de LUZ */
 .velo{position:fixed;inset:0;z-index:30;background:rgba(19,16,12,.55);display:flex;align-items:flex-end;justify-content:center}
@@ -272,7 +281,8 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   <section class="pane" id="p-gra"><div id="gra"></div></section>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.1 · 15-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button></footer>
+    <br><span id="ver">app_ale v0.1.2 · 15-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
 <div class="barra" id="barra"><form id="f" autocomplete="off">
@@ -342,7 +352,7 @@ function pedir(ruta, ms){
   var tm = setTimeout(function(){ if (ctl) ctl.abort(); }, ms || 12000);
   return fetch(BORDE + ruta, { headers: { 'X-Firma': f }, cache: 'no-store', signal: ctl ? ctl.signal : undefined })
     .then(function(r){ clearTimeout(tm); return r.json().catch(function(){ return { ok: false, error: 'http_' + r.status }; })
-      .then(function(j){ if (!r.ok || !j || j.ok === false) throw { code: (j && j.error) || ('http_' + r.status) }; return j; }); },
+      .then(function(j){ if (!r.ok || !j || j.ok === false) throw { code: (j && j.error) || ('http_' + r.status), status: r.status }; return j; }); },
       function(e){ clearTimeout(tm); throw { code: e && e.name === 'AbortError' ? 'tardó_demasiado' : 'sin_red' }; });
 }
 function mensajeError(c){
@@ -353,11 +363,50 @@ function mensajeError(c){
   if (c === 'pg_forma' || c === 'forma') return 'La respuesta llegó con otra forma: no muestro cifras a medias.';
   return 'No pude leer (' + (c || 'sin red') + '). Vuelve a intentar en un minuto.';
 }
+/* v0.1.2 · la versión corta de mensajeError, para una barra: el código va siempre al lado, entre paréntesis */
+function mensajeCorto(c){
+  if (c === 'firma' || /^firma_/.test(c) || c === 'http_401') return 'Tu sesión no trae la firma';
+  if (c === 'cargo_no_autorizado' || c === 'local_fuera_de_alcance' || c === 'http_403') return 'Tu acceso no incluye este local';
+  if (c === 'leva_spenta' || c === 'http_404') return 'Esta parte aún no está encendida';
+  if (c === 'pg_forma' || c === 'forma') return 'Llegó sin el campo';
+  if (c === 'tardó_demasiado') return 'Tardó demasiado';
+  if (c === 'sin_red') return 'Sin red';
+  return 'No pude leer';
+}
 
 /* ════════ EL ESTADO: lo último leído de cada fuente ════════ */
 var S = { hoy: null, metas: null, mes: null, sem: null, proy: null };   // cada uno {res, t, red:'' | 'actualizando…' | 'no pude actualizar'}
 var PER = 'dia';
-var FALLO = {};   // la última lectura fallida de cada fuente, también cuando no hay nada guardado
+var FALLO = {};   // la última lectura fallida de cada fuente, también cuando no hay nada guardado: {code, det, status, t} · null si la última salió bien
+var VUELO = {};   // v0.1.2 · la fuente que está leyendo ahora mismo
+var FIN = {};     // v0.1.2 · la hora en que terminó la última lectura de cada fuente (bien o mal), para el diagnóstico
+var NOMBRE = { hoy: 'Día (socios/hoy)', metas: 'Metas (socios/metas)', mes: 'Mes (socios/mes)', sem: 'Sem (LUZ venta_semana)', proy: 'Mes (LUZ proyeccion_mes)' };
+
+/* v0.1.2 · POR QUÉ una fuente no se muestra: nunca una barra vacía muda. {c: corto para la barra, l: largo para frase y Métricas, e: estado para el diagnóstico} */
+function codTxt(f){ return f.code + (f.det ? ' · ' + f.det : ''); }
+function porque(k){
+  var o = S[k], f = FALLO[k], hoy = diaOperativoHoy();
+  if (VENCIDA) return { c: 'Tu sesión venció', l: 'Tu sesión venció: vuelve a entrar con tu PIN.', e: 'sesión vencida' };
+  if (VUELO[k]) return { c: 'leyendo…', l: 'Leyendo…', e: 'leyendo' };
+  if (f && f.code) return { c: mensajeCorto(f.code) + ' (' + codTxt(f) + ')', l: mensajeError(f.code) + ' (' + codTxt(f) + ')', e: 'falló' };
+  if (o && o.res) {
+    if ((k === 'hoy' || k === 'metas') && !hoyOk(o)) {
+      var rd = String(o.res.dia || '').slice(0, 10);
+      return { c: 'Llegó de otro día (' + (dm(rd) || 'sin día') + ', hoy ' + dm(hoy) + ')', l: 'Llegó la lectura de otro día: ' + (rd || 'sin día') + '; el día operativo de hoy es ' + hoy + '. No la muestro como hoy.', e: 'otro día ' + (rd || '—') };
+    }
+    if (k === 'mes' && !mesOk(o)) { var rm = String(o.res.mes || '').slice(0, 7); return { c: 'Llegó de otro mes (' + (rm || 'sin mes') + ')', l: 'Llegó la lectura de otro mes: ' + (rm || 'sin mes') + '; este mes es ' + hoy.slice(0, 7) + '.', e: 'otro mes ' + (rm || '—') }; }
+    if (k === 'proy' && !proyOk(o)) { var rp = String((o.res.valor && o.res.valor.mes) || '').slice(0, 7); return { c: 'Llegó de otro mes (' + (rp || 'sin mes') + ')', l: 'La proyección llegó de otro mes: ' + (rp || 'sin mes') + '; este mes es ' + hoy.slice(0, 7) + '.', e: 'otro mes ' + (rp || '—') }; }
+    return { c: 'Llegó sin el campo (forma)', l: 'La respuesta llegó, pero sin el campo que se necesita (forma): no muestro cifras a medias.', e: 'sin el campo' };
+  }
+  return { c: 'sin dato (aún no se lee)', l: 'Sin dato: todavía no se ha leído (falta la sesión).', e: 'sin leer' };
+}
+/* lo que llegó, en pocas palabras, cuando no tiene la forma esperada (nunca cifras ni nombres) */
+function formaDe(res){
+  if (!res || typeof res !== 'object') return 'sin cuerpo';
+  if ('estado' in res) return 'estado ' + String(res.estado).slice(0, 20) + (res.valor == null ? ', sin valor' : '');
+  if (Array.isArray(res.righe)) return 'righe ' + res.righe.length;
+  return 'righe ' + (res.righe === null ? 'null' : typeof res.righe);
+}
 
 function hoyOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaOperativoHoy()); }   // una lectura de otro día no se muestra como hoy
 function mesOk(o){ return !!(o && o.res && String(o.res.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
@@ -389,27 +438,32 @@ function colorSemaforo(){
   return { c: d >= 0 ? 'var(--cyan)' : (d >= -0.10 ? 'var(--amar)' : 'var(--rojo)'), d: d, v: v };
 }
 function b3(cl, etq, valor, ancho, sinTxt){
-  if (valor == null) return '<div class="b3 ' + cl + ' vacia"><div class="l"><span>' + etq + '</span><span class="sin">' + esc(sinTxt || 'sin dato') + '</span></div><div class="t"><i></i></div></div>';
+  if (valor == null) return '<div class="b3 ' + cl + ' vacia"><div class="l"><span>' + etq + '</span><span class="sin por">' + esc(sinTxt || 'sin dato') + '</span></div><div class="t"><i></i></div></div>';
   return '<div class="b3 ' + cl + '"><div class="l"><span>' + etq + '</span><b>' + valor + '</b></div><div class="t"><i style="width:' + Math.max(1.5, Math.min(100, ancho)).toFixed(1) + '%"></i></div></div>';
 }
 /* o puede ser un número (misma medida que a y t) o {texto, tab}: un objetivo en OTRA medida, que no se compara ni entra en la escala */
-function tres(a, o, t, fmt, sinO, sinT, etqT){
+function tres(a, o, t, fmt, sinO, sinT, etqT, sinA){
   var on = typeof o === 'number' ? o : null;
   var top = Math.max(a || 0, on || 0, t || 0) || 1;
   var bo = (o && typeof o === 'object')
     ? '<div class="b3 o vacia"><div class="l"><span>Objetivo</span><button type="button" class="sin" data-tab="' + esc(o.tab) + '">' + esc(o.texto) + '</button></div><div class="t"><i></i></div></div>'
     : b3('o', 'Objetivo', on == null ? null : fmt(on), (on || 0) / top * 100, sinO);
-  return b3('v', 'Acumulada', a == null ? null : fmt(a), (a || 0) / top * 100, 'sin dato')
+  return b3('v', 'Acumulada', a == null ? null : fmt(a), (a || 0) / top * 100, sinA || 'sin dato')
     + bo
     + b3('d', etqT || 'Tendencia', t == null ? null : fmt(t), (t || 0) / top * 100, sinT);
 }
-function sello(o){ if (!o) return ''; var ts = tsDe(o); return (ts ? 'leído ' + hhmm(ts) : '') + (o.red ? ' · ' + o.red : ''); }
+/* v0.1.2: con k, dice «actualizando…» mientras la red está en vuelo aunque no haya nada guardado */
+function sello(o, k){
+  if (!o) return k && VUELO[k] ? 'actualizando…' : '';
+  var ts = tsDe(o), red = k && VUELO[k] ? 'actualizando…' : o.red;
+  return (ts ? 'leído ' + hhmm(ts) : '') + (red ? (ts ? ' · ' : '') + red : '');
+}
 function pintaTestata(){
   var sm = colorSemaforo();
   document.documentElement.style.setProperty('--sema', sm.c);
   // la frase: siempre la del DÍA, porque el colibrí es el del día
   var fr = $('frase'), h = filaHoy();
-  if (!h) fr.innerHTML = 'Hoy vamos… <small>' + esc((S.hoy && S.hoy.red) || FALLO.hoy || 'leyendo') + '</small>';
+  if (!h) fr.innerHTML = 'Hoy vamos… <small>' + esc(porque('hoy').l) + '</small>';
   else if (sm.d == null) fr.innerHTML = 'Hoy vamos <b>sin tendencia</b><small>no hay venta del ' + esc(DOWL[dow(S.hoy.res.dia)]) + ' pasado a esta hora para comparar</small>';
   else {
     var p = Math.round(sm.d * 100);
@@ -419,43 +473,79 @@ function pintaTestata(){
   if (PER === 'dia') {
     /* v0.1.1 · D-727 (vertice 14:1x, ROSSO del limite 1): Día va TUTTO in cobrado (soci_hoy.venta · soci_hoy.venta_sp). La meta del giorno (OBJ 1/2)
        è in CONSUMO (soci_meta_dia) e la settimana prima in consumo non esiste: qui non si confronta, si rimanda a Métricas («Metas del día»). */
-    html = tres(h ? num(h.venta) : null, { texto: 'objetivo en consumo · ver Métricas', tab: 'met' }, h ? num(h.venta_sp) : null, peso, '', 'sin tendencia');
-    lt = sello(S.hoy);
+    var ph = h ? null : porque('hoy').c;
+    html = tres(h ? num(h.venta) : null, { texto: 'objetivo en consumo · ver Métricas', tab: 'met' }, h ? num(h.venta_sp) : null, peso, '', ph || 'sin tendencia', null,
+      h ? 'Llegó sin el campo venta (forma)' : ph);
+    lt = sello(S.hoy, 'hoy');
   } else if (PER === 'sem') {
     var vs = S.sem && S.sem.res && S.sem.res.valor, sv = vs ? num(vs.venta) : null;
-    html = tres(sv, null, null, mill, 'próximamente', 'próximamente');
-    lt = (vs && vs.desde ? 'del ' + dm(vs.desde) + ' al ' + dm(vs.hasta) + ' · ' : '') + sello(S.sem);
+    /* v0.1.2 · la tendencia de Sem: valor.venta_sp (semana pasada al mismo día y hora, cobrado, misma fuente) cuando el borde la mande; si falta, «próximamente» */
+    var ssp = vs ? num(vs.venta_sp) : null;
+    html = tres(sv, null, ssp, mill, 'próximamente', 'próximamente', null, sv == null ? porque('sem').c : null);
+    lt = (vs && vs.desde ? 'del ' + dm(vs.desde) + ' al ' + dm(vs.hasta) + ' · ' : '') + (ssp != null ? 'tendencia: semana pasada al mismo día y hora · ' : '') + sello(S.sem, 'sem');
   } else if (PER === 'mes') {
     var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
     /* v0.1.1 · una medida sola: proyeccion_venta_mes = Σ pagos_vigentes.monto (con IVA, sin propina) y la meta_venta de soci_meta_vigente, que es la
        misma medida (REPARTI/FARO/faro_pg.mjs r.88-89). Las boletas de soci_mes NO entran en la barra: si la 36 no responde, la acumulada dice «sin dato». */
     var a = pv ? num(pv.venta) : null, ob = pv && num(pv.meta) != null ? num(pv.meta) : (m ? m.meta : null), tl = pv ? num(pv.lineal) : null;
-    html = tres(a, ob, tl, mill, 'sin meta del mes', 'sin proyección', 'Proyección');
-    lt = pv ? (pv.al ? 'al ' + dm(pv.al) + ' · ' : '') + sello(S.proy) : sello(S.mes);
+    var pp = pv ? null : porque('proy').c;
+    html = tres(a, ob, tl, mill, pp || 'sin meta del mes', pp || 'sin proyección', 'Proyección', pp || 'Llegó sin el campo venta (forma)');
+    lt = pv ? (pv.al ? 'al ' + dm(pv.al) + ' · ' : '') + sello(S.proy, 'proy') : (sello(S.proy, 'proy') || sello(S.mes, 'mes'));
   } else {
-    html = tres(null, null, null, mill, 'próximamente', 'próximamente').replace('>sin dato<', '>próximamente<');
+    html = tres(null, null, null, mill, 'próximamente', 'próximamente', null, 'próximamente');
     lt = 'el año llega cuando estén las metas y la historia en el sistema';
   }
   set.innerHTML = html; ld.textContent = lt;
+  pintaDiag();
 }
 
 /* ════════ LAS LECTURAS (cada una dibuja apenas llega; lo guardado se dibujó antes) ════════ */
 var N = {};
 function leer(clave, ruta, ok){
+  if (VENCIDA) return Promise.resolve();   // v0.1.2 · cura 0: con la sesión vencida no se llama la red
   var n = N[clave] = (N[clave] || 0) + 1;
+  VUELO[clave] = true;
   if (S[clave]) S[clave].red = 'actualizando…';
+  pintaTestata();
   return pedir(ruta).then(function(res){
     if (n !== N[clave]) return;
-    if (ok && !ok(res)) throw { code: 'forma' };
-    S[clave] = { res: res, t: Date.now(), red: '' }; FALLO[clave] = ''; guarda(clave, res);
+    if (ok && !ok(res)) throw { code: 'forma', det: formaDe(res) };
+    S[clave] = { res: res, t: Date.now(), red: '' }; FALLO[clave] = null; FIN[clave] = Date.now(); guarda(clave, res);
   }).catch(function(e){
     if (n !== N[clave]) return;
-    var c = e && e.code || '';
-    if (S[clave]) S[clave].red = 'no pude actualizar'; else FALLO[clave] = 'no pude leer';
-    if (/^(firma|firma_.*|http_401)$/.test(c)) avisa(mensajeError(c));
-  }).then(function(){ pintaTestata(); pintaMetricas(); pintaGraficos(); });
+    var c = (e && e.code) || 'desconocido';
+    FALLO[clave] = { code: c, det: (e && e.det) || '', status: (e && e.status) || '', t: Date.now() }; FIN[clave] = Date.now();
+    if (S[clave]) S[clave].red = 'no pude actualizar (' + c + ')';
+    sesionRota(c, clave === 'sem' || clave === 'proy');
+  }).then(function(){ if (n === N[clave]) VUELO[clave] = false; pintaTestata(); pintaMetricas(); pintaGraficos(); });
 }
-function avisa(t){ var a = $('aviso'); a.textContent = t; a.classList.remove('hidden'); }
+function avisa(t, otroUsuario){
+  var a = $('aviso'); a.textContent = t;
+  if (otroUsuario) { var b = document.createElement('button'); b.type = 'button'; b.className = 'otro'; b.setAttribute('data-otro', '1'); b.textContent = 'Entrar con otro usuario'; a.appendChild(document.createTextNode(' ')); a.appendChild(b); }
+  a.classList.remove('hidden');
+}
+
+/* ════════ CURA 0 (v0.1.2): una sesión que no sirve NUNCA falla en silencio ════════
+   La causa del 15-dic 15:32: la sesión heredada (sin firma, firma vencida o usuario sin acceso) hacía fallar todo callado: barras vacías.
+   · sin firma o firma vencida (PinsitaAuth.firma() vacía ya mira `exp`), o el primer 401 / firma_* del borde → «Tu sesión venció», y al login, UNA vez;
+   · 403 (cargo, local) o leva_spenta en /socios/luz → con qué usuario entraste, que ese acceso no incluye esta parte, y «Entrar con otro usuario».
+   El login es el de shared/pinsita_auth.js: PinsitaAuth.logout() borra la sesión y recarga; al recargar init() muestra el PIN; con la sesión nueva arranca() vuelve a leerTodo(). */
+var VENCIDA = false, SIN_ACCESO = false, MOTIVO_KEY = 'app_ale_motivo';
+function esVencida(c){ return c === 'firma' || /^firma_/.test(c) || c === 'http_401'; }
+function esSinAcceso(c, deLuz){ return c === 'cargo_no_autorizado' || c === 'local_fuera_de_alcance' || c === 'http_403' || (deLuz && (c === 'leva_spenta' || c === 'http_404')); }
+function quienSoy(){ var s = SESION || (window.PinsitaAuth && PinsitaAuth.sesion()); return s ? (String(s.user || '¿?') + ' (' + String(s.role || '¿?').toUpperCase() + ')') : 'un usuario sin sesión'; }
+function sesionVencida(){
+  if (VENCIDA) return; VENCIDA = true;
+  avisa('Tu sesión venció, vuelve a entrar con tu PIN.');
+  try { sessionStorage.setItem(MOTIVO_KEY, 'vencida'); } catch (e) {}
+  pintaTestata(); pintaMetricas(); pintaGraficos();   // cada barra dice «Tu sesión venció», no «sin dato»
+  setTimeout(function(){ if (window.PinsitaAuth) PinsitaAuth.logout(); }, 1500);
+}
+function sinAcceso(c){
+  if (SIN_ACCESO || VENCIDA) return; SIN_ACCESO = true;
+  avisa('Entraste como ' + quienSoy() + ': ese acceso no incluye esta parte (' + c + ').', true);
+}
+function sesionRota(c, deLuz){ if (esVencida(c)) sesionVencida(); else if (esSinAcceso(c, deLuz)) sinAcceso(c); }
 function leerTodo(){
   var q = '?loc=' + encodeURIComponent(LOC), hoy = diaOperativoHoy();
   leer('hoy', '/socios/hoy' + q, function(r){ return Array.isArray(r.righe) && r.righe.length === 1; });
@@ -472,20 +562,20 @@ function pintaMetricas(){
   var h = filaHoy(), out = '';
   if (h) {
     var v = num(h.venta), pc = num(h.por_cobrar), sp = num(h.venta_sp), cie = num(h.cierre_sp), vivas = num(h.vivas), mx = num(h.max4s);
-    out += '<div class="hoy"><div class="hhero"><div class="htop"><span>Hoy · ' + esc(fechaLarga(S.hoy.res.dia)) + '</span><span>' + esc(sello(S.hoy)) + '</span></div>'
+    out += '<div class="hoy"><div class="hhero"><div class="htop"><span>Hoy · ' + esc(fechaLarga(S.hoy.res.dia)) + '</span><span>' + esc(sello(S.hoy, 'hoy')) + '</span></div>'
       + '<div class="hnum">' + (v == null ? '—' : peso(v + (pc || 0))) + '</div><div class="hsub">' + (pc != null ? 'Venta de hoy · cobrado + por cobrar' : 'Cobrado (boletas, sin propina)') + '</div></div><div class="tiles">'
       + '<div class="tile"><div class="k">Cobrado</div><div class="v">' + (v == null ? '—' : peso(v)) + '</div><div class="s">boletas, sin propina</div></div>'
       + '<div class="tile"><div class="k">Por cobrar</div><div class="v">' + (pc == null ? '—' : peso(pc)) + '</div><div class="s">' + (vivas != null ? vivas + ' mesas abiertas' : 'sin dato') + '</div></div>'
       + '<div class="tile"><div class="k">' + esc(DOWL[dow(S.hoy.res.dia)]) + ' pasado</div><div class="v">' + (sp == null ? '—' : peso(sp)) + '</div><div class="s">a esta hora' + (cie != null ? ' · cerró en ' + mill(cie) : '') + '</div></div>'
       + '<div class="tile"><div class="k">Cuentas de hoy</div><div class="v">' + (num(h.cuentas_hoy) == null ? '—' : num(h.cuentas_hoy)) + '</div><div class="s">' + (num(h.cerradas) || 0) + ' cerradas' + (vivas != null ? ' · ' + vivas + ' abiertas' : '') + (mx ? ' · máx. 4 sem. ' + mx : '') + '</div></div>'
       + '</div></div>';
-  } else out += '<div class="card"><h3>Hoy</h3><div class="mute">' + esc((S.hoy && S.hoy.red) || FALLO.hoy || 'Leyendo…') + '</div></div>';
+  } else out += '<div class="card"><h3>Hoy</h3><div class="mute">' + esc(porque('hoy').l) + '</div></div>';
 
   var o = S.metas && hoyOk(S.metas) && S.metas.res.righe && Array.isArray(S.metas.res.righe.dias) ? S.metas.res.righe.dias : null;
   if (o) {
     var filas = o.filter(function(d){ return d && num(d.obj1) != null && num(d.obj2) != null && num(d.venta) != null; });
     if (filas.length) {
-      out += '<div class="card"><h3>Metas del día</h3><div class="mute">Consumo (pedidos, con IVA, sin propina) contra OBJ 1 (piso) y OBJ 2 · ' + esc(sello(S.metas)) + '</div>';
+      out += '<div class="card"><h3>Metas del día</h3><div class="mute">Consumo (pedidos, con IVA, sin propina) contra OBJ 1 (piso) y OBJ 2 · ' + esc(sello(S.metas, 'metas')) + '</div>';
       filas.forEach(function(d){
         var vv = num(d.venta), a1 = num(d.obj1), a2 = num(d.obj2), top = Math.max(a1, a2, vv) || 1;
         out += '<div class="mdia"><div class="t"><span>' + (d.k === 'hoy' ? 'Hoy, hasta ahora' : 'Ayer') + ' · ' + esc(fechaLarga(String(d.dia).slice(0, 10))) + '</span><b>' + peso(vv) + '</b></div>'
@@ -493,8 +583,8 @@ function pintaMetricas(){
           + '<div class="mute"><span class="' + (vv >= a1 ? 'up' : 'down') + '">' + (a1 > 0 ? Math.round(vv / a1 * 100) + '% de OBJ 1' : 'OBJ 1') + '</span> (' + peso(a1) + ') · <span class="' + (vv >= a2 ? 'up' : 'down') + '">' + (a2 > 0 ? Math.round(vv / a2 * 100) + '% de OBJ 2' : 'OBJ 2') + '</span> (' + peso(a2) + ')</div></div>';
       });
       out += '</div>';
-    }
-  }
+    } else out += '<div class="card"><h3>Metas del día</h3><div class="mute">Llegó sin metas con OBJ 1, OBJ 2 y consumo (forma) · ' + esc(sello(S.metas, 'metas')) + '</div></div>';
+  } else out += '<div class="card"><h3>Metas del día</h3><div class="mute">' + esc(porque('metas').l) + '</div></div>';
 
   var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
   if (pv || m) {
@@ -506,14 +596,15 @@ function pintaMetricas(){
     if (pv) {
       if (num(pv.lineal) != null) out += '<div class="row"><span>Proyección lineal</span><b>' + mill(num(pv.lineal)) + (num(pv.pct_lineal) != null ? ' · ' + String(pv.pct_lineal).replace('.', ',') + '%' : '') + '</b></div>';
       if (num(pv.por_dia_semana) != null) out += '<div class="row"><span>Proyección por día de la semana</span><b>' + mill(num(pv.por_dia_semana)) + (num(pv.pct_dia_semana) != null ? ' · ' + String(pv.pct_dia_semana).replace('.', ',') + '%' : '') + '</b></div>';
-      out += '<div class="mute" style="margin-top:6px">Fuente: LUZ, proyección del mes · ' + esc(sello(S.proy)) + '</div>';
-    } else out += '<div class="mute" style="margin-top:6px">Proyección: sin respuesta todavía · ' + esc(sello(S.mes)) + '</div>';
+      out += '<div class="mute" style="margin-top:6px">Fuente: LUZ, proyección del mes · ' + esc(sello(S.proy, 'proy')) + '</div>';
+    } else out += '<div class="mute" style="margin-top:6px">Proyección: ' + esc(porque('proy').l) + ' · ' + esc(sello(S.mes, 'mes')) + '</div>';
     out += '</div>';
-  }
+  } else out += '<div class="card"><h3>El mes</h3><div class="mute">Proyección: ' + esc(porque('proy').l) + '<br>Boletas del mes: ' + esc(porque('mes').l) + '</div></div>';
 
   var vs = S.sem && S.sem.res && S.sem.res.valor;
-  if (vs && num(vs.venta) != null) out += '<div class="card"><h3>Esta semana</h3><div class="big">' + mill(num(vs.venta)) + '</div><div class="mute">del ' + esc(dm(vs.desde)) + ' al ' + esc(dm(vs.hasta)) + (num(vs.pagos) != null ? ' · ' + num(vs.pagos) + ' pagos' : '') + ' · ' + esc(sello(S.sem)) + '</div>'
+  if (vs && num(vs.venta) != null) out += '<div class="card"><h3>Esta semana</h3><div class="big">' + mill(num(vs.venta)) + '</div><div class="mute">del ' + esc(dm(vs.desde)) + ' al ' + esc(dm(vs.hasta)) + (num(vs.pagos) != null ? ' · ' + num(vs.pagos) + ' pagos' : '') + ' · ' + esc(sello(S.sem, 'sem')) + '</div>'
     + '<div class="row"><span>Contra la semana anterior</span><b class="mute">próximamente</b></div></div>';
+  else out += '<div class="card"><h3>Esta semana</h3><div class="mute">' + esc(porque('sem').l) + '</div></div>';
 
   if (m && m.meses.length) {
     out += '<div class="card"><h3>Meses</h3><table><tr><th>Mes</th><th>Vendido</th></tr>';
@@ -550,8 +641,8 @@ function pintaGraficos(){
     var spOk = SP.some(function(v){ return v > 0; });
     out += '<div class="chart"><h3>Cómo va el día · cobrado acumulado</h3><div class="leg"><span><i></i>Hoy</span>' + (spOk ? '<span><i class="g"></i>' + esc(spL) + '</span>' : '') + '</div>'
       + lineas([spOk ? { d: SP, c: 'var(--ghost)', dash: true } : { d: [] }, { d: HOY, c: 'var(--hot)' }], 'Cobrado acumulado de hoy', function(v){ return (v / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + 'M'; })
-      + '<div class="mute">' + esc(sello(S.hoy)) + '</div></div>';
-  } else out += '<div class="prox"><b>Cómo va el día</b>' + (h ? 'sin la curva del día en esta lectura' : 'leyendo…') + '</div>';
+      + '<div class="mute">' + esc(sello(S.hoy, 'hoy')) + '</div></div>';
+  } else out += '<div class="prox"><b>Cómo va el día</b>' + (h ? 'sin la curva del día en esta lectura' : esc(porque('hoy').l)) + '</div>';
   var cm = h && h.curva_mesas;
   if (cm && ['hoy_abiertas', 'hoy_cerradas', 'sp_abiertas', 'sp_cerradas'].every(function(x){ return Array.isArray(cm[x]) && cm[x].length === 24; })) {
     // mesas en la hora = abiertas al final de la hora + las que se cerraron dentro de esa hora (la misma cuenta de socios.html)
@@ -560,8 +651,8 @@ function pintaGraficos(){
     var bOk = B.some(function(v){ return v > 0; });
     out += '<div class="chart"><h3>Mesas por hora · afluencia</h3><div class="leg"><span><i></i>Hoy</span>' + (bOk ? '<span><i class="g"></i>' + esc(spL) + '</span>' : '') + '</div>'
       + lineas([bOk ? { d: B, c: 'var(--ghost)', dash: true } : { d: [] }, { d: A, c: 'var(--hot)' }], 'Mesas por hora', function(v){ return String(Math.round(v)); })
-      + '<div class="mute">' + esc(sello(S.hoy)) + '</div></div>';
-  } else out += '<div class="prox"><b>Mesas por hora</b>' + (h ? 'sin la curva de mesas en esta lectura' : 'leyendo…') + '</div>';
+      + '<div class="mute">' + esc(sello(S.hoy, 'hoy')) + '</div></div>';
+  } else out += '<div class="prox"><b>Mesas por hora</b>' + (h ? 'sin la curva de mesas en esta lectura' : esc(porque('hoy').l)) + '</div>';
   out += '<div class="prox"><b>Pax</b>próximamente</div>';
   $('gra').innerHTML = out;
 }
@@ -643,6 +734,7 @@ function preguntar(q, etiqueta, esTarjeta){
     return true;
   }).catch(function(e){
     var c = e && e.code || '';
+    sesionRota(c, true);   // v0.1.2 · cura 0: también una pregunta lleva al login o al «Entrar con otro usuario»
     /* la guardada se muestra SOLO si falló la red o el borde; un «no» del borde (firma, cargo, local, leva) gana */
     if (prev && /^(sin_red|tardó_demasiado|pg_no_responde|http_5\d\d)$/.test(c)) { pinta(el, prev.res, prev.t, 'no pude actualizar'); return false; }
     pinta(el, { estado: 'error', texto: mensajeError(c) }, null, null);
@@ -674,7 +766,19 @@ var VOZ_MENSAJE = {
   'no_enciende': 'No pude encender el micrófono. Escribe la pregunta.',
   'sin_voz': 'Este navegador no tiene voz. Escribe la pregunta.'
 };
-function avisoVoz(codigo){ tab('pr'); pinta(turno('Micrófono'), { estado: 'error', texto: VOZ_MENSAJE[codigo] || ('La voz falló (' + codigo + '). Escribe la pregunta.') }, null, null); }
+/* v0.1.2 · el turno «Micrófono» se abre AL TOQUE y dice en qué está: encendiendo → te escucho → te oigo → te escuché / el aviso.
+   El camino del reconocimiento (lenguas, envío a 1,5 s, yoParo) es el de ale.html v0.1.3, sin cambios: aquí sólo se pinta. */
+var vozEl = null, VOZ_EV = 'ninguno', VOZ_PLAZO = 4000, vozVigia = null;
+function vozDice(texto, fuerte){
+  if (!vozEl) { tab('pr'); vozEl = turno('Micrófono'); }
+  vozEl.innerHTML = QUIEN + (fuerte ? '<div class="t">' + esc(texto) + '</div>' : '<div class="edad">' + esc(texto) + '</div>');
+}
+function vozEvento(ev){ VOZ_EV = ev + ' ' + hhmm(Date.now()); pintaDiag(); }
+function avisoVoz(codigo){
+  var txt = VOZ_MENSAJE[codigo] || ('La voz falló (' + codigo + '). Escribe la pregunta.');
+  if (vozEl) { pinta(vozEl, { estado: 'error', texto: txt + ' (' + codigo + ')' }, null, null); vozEl = null; return; }
+  tab('pr'); pinta(turno('Micrófono'), { estado: 'error', texto: txt }, null, null);
+}
 var envioVoz = null;
 inp.addEventListener('input', function(){ if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; } });
 inp.addEventListener('focus', function(){ if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; } });
@@ -683,26 +787,38 @@ function escuchar(){
   var texto = '', fallo = '', yoParo = false, otraLengua = false;
   rec = new SR(); rec.lang = VOZ_LENGUAS[lengua]; rec.interimResults = false; rec.maxAlternatives = 1;
   rec.yoParo = function(){ yoParo = true; };
-  mic.classList.add('on'); inp.placeholder = 'Te escucho…';
+  inp.placeholder = 'Encendiendo el micrófono…';   // v0.1.2: el botón se pone rojo sólo cuando el micrófono de verdad escucha (onstart/onaudiostart)
+  /* v0.1.2 · sólo feedback: si en 4 s no llega ni onstart ni onend, se dice que el micrófono no se encendió (no se corta nada) */
+  var encendido = false;
+  if (vozVigia) clearTimeout(vozVigia);
+  vozVigia = setTimeout(function(){ vozVigia = null; if (!encendido) { vozEvento('sin onstart en 4 s'); mic.classList.remove('on');
+    vozDice('El micrófono no se encendió. En Chrome: toca el candado junto a la dirección → Permisos → Micrófono → Permitir, y vuelve a tocar el micrófono. O usa el micrófono del teclado para dictar la pregunta.', true); } }, VOZ_PLAZO);
+  function teEscucho(ev){ vozEvento(ev); if (!encendido) { encendido = true; if (vozVigia) { clearTimeout(vozVigia); vozVigia = null; } } mic.classList.add('on'); inp.placeholder = 'Te escucho…'; vozDice('Te escucho: habla ahora', true); }
+  rec.onstart = function(){ teEscucho('onstart'); };
+  rec.onaudiostart = function(){ teEscucho('onaudiostart'); };
+  rec.onspeechstart = function(){ vozEvento('onspeechstart'); vozDice('Te oigo…', true); };
   rec.onresult = function(e){ texto = e.results && e.results[0] && e.results[0][0] ? String(e.results[0][0].transcript || '').trim() : ''; };
-  rec.onerror = function(e){ fallo = (e && e.error) || 'desconocido'; if (fallo === 'language-not-supported' && lengua < VOZ_LENGUAS.length - 1) { lengua++; otraLengua = true; } };
+  rec.onerror = function(e){ fallo = (e && e.error) || 'desconocido'; vozEvento('onerror ' + fallo); if (fallo === 'language-not-supported' && lengua < VOZ_LENGUAS.length - 1) { lengua++; otraLengua = true; } };
   rec.onend = function(){
+    encendido = true; if (vozVigia) { clearTimeout(vozVigia); vozVigia = null; } vozEvento('onend');
     mic.classList.remove('on'); inp.placeholder = 'Escribe o habla…'; rec = null;
     if (otraLengua) { escuchar(); return; }
     if (texto) {
+      if (vozEl) { vozDice('Te escuché: «' + texto + '»', false); vozEl = null; }
       inp.value = texto; if (envioVoz) clearTimeout(envioVoz);
       envioVoz = setTimeout(function(){ envioVoz = null; if (inp.value.trim() === texto) { inp.value = ''; preguntar(texto); } }, 1500);
       return;
     }
-    if (yoParo && fallo !== 'not-allowed' && fallo !== 'service-not-allowed') return;
+    if (yoParo && fallo !== 'not-allowed' && fallo !== 'service-not-allowed') { if (vozEl) { vozDice('Micrófono apagado.', false); vozEl = null; } return; }
     avisoVoz(fallo || 'sin_texto');
   };
-  try { rec.start(); } catch (e) { mic.classList.remove('on'); inp.placeholder = 'Escribe o habla…'; rec = null; avisoVoz('no_enciende'); }
+  try { rec.start(); } catch (e) { if (vozVigia) { clearTimeout(vozVigia); vozVigia = null; } vozEvento('start lanzó ' + ((e && e.name) || 'error')); mic.classList.remove('on'); inp.placeholder = 'Escribe o habla…'; rec = null; avisoVoz('no_enciende'); }
 }
 mic.addEventListener('click', function(){
   if (envioVoz) { clearTimeout(envioVoz); envioVoz = null; }
-  if (!SR) { avisoVoz('sin_voz'); return; }
-  if (rec) { rec.yoParo(); rec.stop(); return; }
+  if (!SR) { vozEvento('sin SpeechRecognition'); avisoVoz('sin_voz'); return; }
+  if (rec) { vozEvento('tap para parar'); rec.yoParo(); rec.stop(); return; }
+  vozEvento('tap'); vozEl = null; vozDice('Encendiendo el micrófono…', false);   // v0.1.2: un turno en el chat al instante
   escuchar();
 });
 $('f').addEventListener('submit', function(ev){ ev.preventDefault(); var v = inp.value; inp.value = ''; inp.blur(); preguntar(v); });
@@ -715,6 +831,7 @@ function tab(t){
 }
 document.addEventListener('click', function(ev){
   var b = ev.target.closest && ev.target.closest('button'); if (!b) return;
+  if (b.hasAttribute('data-otro')) { if (window.PinsitaAuth) PinsitaAuth.logout(); return; }   // v0.1.2 · «Entrar con otro usuario»: el login de pinsita_auth.js
   if (b.hasAttribute('data-tab')) { tab(b.getAttribute('data-tab')); return; }
   if (b.hasAttribute('data-per')) { PER = b.getAttribute('data-per'); var ps = $('periodo').querySelectorAll('button'); for (var i = 0; i < ps.length; i++) ps[i].classList.toggle('on', ps[i] === b); pintaTestata(); return; }
   if (b.dataset.id) { preguntar(b.dataset.id, b.dataset.l, true); return; }
@@ -733,20 +850,51 @@ $('salir').addEventListener('click', function(){ if (window.PinsitaAuth) Pinsita
 ['hoy', 'metas', 'mes', 'sem', 'proy'].forEach(function(k){ var o = lee(k); if (o) { o.red = ''; S[k] = o; } });
 estrella(); frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
 
+/* ════════ EL DIAGNÓSTICO (v0.1.2): estado · código · hora de cada fuente, y lo del teléfono. Nunca la firma ni datos personales ════════ */
+var MIC_PERM = 'no se sabe';
+function pintaDiag(){
+  var d = $('diag'); if (!d) return;
+  var L = [];
+  ['hoy', 'metas', 'sem', 'proy', 'mes'].forEach(function(k){
+    var p, f = FALLO[k], ok = k === 'hoy' ? !!filaHoy() : k === 'metas' ? !!(S.metas && hoyOk(S.metas)) : k === 'mes' ? !!(S.mes && mesOk(S.mes)) : k === 'proy' ? !!(S.proy && proyOk(S.proy)) : !!(S.sem && S.sem.res && S.sem.res.valor && num(S.sem.res.valor.venta) != null);
+    p = ok && !VUELO[k] && !(f && f.code) ? 'ok' : porque(k).e;
+    L.push(NOMBRE[k] + ': ' + p + (f && f.code ? ' · ' + codTxt(f) + (f.status ? ' · http ' + f.status : '') : '') + (FIN[k] ? ' · ' + hhmm(FIN[k]) : '') + (S[k] && S[k].t ? ' · guardado ' + hhmm(S[k].t) : ''));
+  });
+  var s = window.PinsitaAuth && PinsitaAuth.sesion();
+  var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  L.push('día operativo: ' + diaOperativoHoy() + ' · local ' + LOC);
+  L.push('sesión: ' + (s ? 'sí · rol ' + String(s.role || '¿?').toUpperCase() : 'no') + ' · firma: ' + (window.PinsitaAuth && PinsitaAuth.firma() ? 'sí' : 'no') + (VENCIDA ? ' · VENCIDA' : '') + (SIN_ACCESO ? ' · SIN ACCESO' : ''));
+  L.push('voz: SpeechRecognition ' + (window.SpeechRecognition ? 'sí' : window.webkitSpeechRecognition ? 'sí (webkit)' : 'no') + ' · permiso micrófono: ' + MIC_PERM + ' · último evento: ' + VOZ_EV);
+  L.push('modo: ' + (standalone ? 'standalone (instalada)' : 'navegador') + ' · ' + ($('ver') ? $('ver').textContent : ''));
+  d.textContent = L.join('\n');
+}
+try {
+  if (navigator.permissions && navigator.permissions.query) navigator.permissions.query({ name: 'microphone' }).then(function(st){
+    MIC_PERM = st.state; pintaDiag(); st.onchange = function(){ MIC_PERM = st.state; pintaDiag(); };
+  }, function(){ MIC_PERM = 'el navegador no lo dice'; pintaDiag(); });
+} catch (e) { MIC_PERM = 'el navegador no lo dice'; }
+$('diagBox').addEventListener('toggle', pintaDiag);
+
 var SESION = null;
 function arranca(ses){
   var rol = String(ses && ses.role || '').toUpperCase();
   $('quien').textContent = rol + ' · ' + LOC;
   if (CARGOS.indexOf(rol) < 0) {
-    avisa('Esta app es sólo para los socios.');
+    avisa('Entraste como ' + quienSoy() + ': esta app es sólo para los socios.', true);
     $('barra').classList.add('hidden'); var xs = $('barra').querySelectorAll('input,button'); for (var i = 0; i < xs.length; i++) xs[i].disabled = true;
+    pintaDiag();
     return;
   }
+  /* v0.1.2 · cura 0: sesión sin firma, o con la firma vencida (PinsitaAuth.firma() lee `exp`): no se llama la red, se vuelve al login */
+  if (!PinsitaAuth.firma()) { sesionVencida(); return; }
+  var mot = null; try { mot = sessionStorage.getItem(MOTIVO_KEY); sessionStorage.removeItem(MOTIVO_KEY); } catch (e) {}
+  if (mot) $('aviso').classList.add('hidden');   // la sesión nueva vale: el aviso de la vencida se va
   SESION = ses; ULTIMA = Date.now(); leerTodo();
 }
 if (!window.PinsitaAuth) { avisa('No se pudo cargar el acceso (pinsita_auth.js).'); return; }
 var ses0 = PinsitaAuth.sesion();
 if (ses0) { arranca(ses0); return; }
+try { if (sessionStorage.getItem(MOTIVO_KEY) === 'vencida') avisa('Tu sesión venció, vuelve a entrar con tu PIN.'); } catch (e) {}
 PinsitaAuth.init({ local: '*', accent: '#F2C274' });
 var espera = setInterval(function(){ var s = PinsitaAuth.sesion(); if (s) { clearInterval(espera); arranca(s); } }, 400);
 })();
