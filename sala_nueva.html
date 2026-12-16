@@ -1882,7 +1882,7 @@ function c1Centro(){ var x=X(), s=c1(), pz=Math.min(c1Parte(),saldoPieno()), cob
       (x.llamaId && snMarcheVive(x) && !(typeof SNJL!=='undefined'&&SNJL) ? '<button type="button" class="vb filo" style="min-width:0;width:auto;padding:8px 12px;font-size:14px;margin:0" onclick="snLlamadaMia(\''+String(x.m).replace(/[^0-9A-Za-z_-]/g,'')+'\',\''+String(x.llamaId).replace(/[^0-9A-Za-z_.:-]/g,'')+'\')">Voy</button>' : '')+
     '</div>' : '';
   return '<div class="vista">'+((typeof snFintocHtml==='function')?snFintocHtml(x,true):'')+_llC+
-    ((typeof snRfFasciaHtml==='function')?snRfFasciaHtml(x):'')+   /* [16-dic · v0.15.98.136 · #125 R1] la fascia fissa del resto, sopra il conto: solo a leva resto_fijo_on */
+    ((typeof snRfOn==='function'&&snRfOn())?snRfFasciaHtml(x,cons(saldoPieno())):'')+   /* [16-dic · v0.15.98.136 · #125 R1] la fascia fissa del resto, sopra il conto: solo a leva resto_fijo_on; «Faltan» = «Queda» (cons(saldoPieno())) */
     '<div class="c1box">'+
       '<div class="c1l"><span>Consumo</span><b>'+P(pieno())+'</b></div>'+dto+pagos+
       (CB.pagos.length||pct()||(typeof snBenX==='function'&&snBenX())?'<div class="c1t" style="border-top:1px solid rgba(243,234,216,.22)"><span>'+(!CB.pagos.length&&!pct()?'A pagar':'Queda')+'</span><b>'+P(cons(saldoPieno()))+'</b></div>':'')+   /* [v0.15.98.140] «A pagar» col Precio La Lista */
@@ -5271,6 +5271,7 @@ function snEnviar2x1Btn(x, p, B) {
    ② sulla mappa la tessera dice «½ pagada · falta $Y» al posto del consumo.
    IL DATO è quello che la sala ha già, per TUTTE le mesas e da qualunque telefono sia stata cobrata la parte: `mesas_pagadas[m].pagado_seduta` della vista
    (`x.pagadoSrv`, vvAplica) e il resto `x.tot` dopo snRestoAplica (`x.base` = il consumo). Nessuna lettura nuova, nessuna scrittura verso il bordo.
+   ⚠️ [seconda passata · O1] il SEGNO «pagata in parte» viene solo da `mesas_pagadas[m].parcial_seduta`, che il bordo R3 non manda ancora: vedi snRfDe.
    I PRODOTTI: sul vivo i pagos parziali vanno al bordo PER MONTO (snPagoBody: nessuna riga), quindi quali righe siano coperte il bordo non lo sa.
    · esatti solo se QUESTO telefono ha cobrato le parti con «Lo mío» (SNRF.pag, legato al conto) e le righe rimaste sommano proprio il resto;
    · altrimenti una STIMA dichiarata «aprox.»: le unità meno care che fanno ESATTAMENTE il resto (somma di sottoinsieme, i prodotti meno cari prima);
@@ -5278,10 +5279,15 @@ function snEnviar2x1Btn(x, p, B) {
 var SN_RF_MAXC = 20000, SNRF = { pag: {} };
 function snRfOn() { return !!(typeof SN !== 'undefined' && SN && SN.restoFijo); }
 function snRfEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-/* la mesa ha pagato una parte e le resta qualcosa: {resto, pagado} o null. La mesa entrata in una junta la porta la principal */
+/* la mesa ha pagato una parte e le resta qualcosa: {resto, pagado} o null. La mesa entrata in una junta la porta la principal.
+   [seconda passata · O1 del banco 01:12] `pagado_seduta` NON basta: il bordo ci mette anche un pago TOTALE finché la mesa resta nella vista (consumo 50.000,
+   −10%, pago 45.000 ⇒ «½ pagada · falta $5.000» falso). Il segno lo dà SOLO `mesas_pagadas[m].parcial_seduta` (x.parcialSrv, vvAplica): la somma dei
+   soli pagos parziali, che aggiungerà il bordo R3 (#125). Oggi il bordo non lo manda ⇒ campo assente ⇒ niente fascia e niente «½ pagada», anche a leva
+   accesa: si fallisce chiusi. Non si ricava da `pagado_seduta`. Il resto mostrato resta `x.tot` dopo snRestoAplica; una junta che ha il parcial su una
+   mesa entrata (non sulla principal) resta senza fascia, verso chiuso. */
 function snRfDe(x) { if (!x || !x.m || x.libre || x.junta) return null;
-  var pg = Math.round(Number(x.pagadoSrv) || 0), r = Math.round(Number(x.tot) || 0);
-  return (pg > 0 && r > 0) ? { resto: r, pagado: pg } : null; }
+  var ps = Math.round(Number(x.parcialSrv) || 0), pg = Math.round(Number(x.pagadoSrv) || 0), r = Math.round(Number(x.tot) || 0);
+  return (ps > 0 && pg > 0 && r > 0) ? { resto: r, pagado: pg } : null; }
 /* le righe come prodotti a unità: [{k, n, pu, q}]. Le righe a $0 e il «Del menú» non si contano; una riga che non si divide in unità uguali resta intera */
 function snRfProd(lin) { var by = {}, out = [];
   (lin || []).forEach(function (l) { if (!l || l._delmenu) return; var p = Math.round(Number(l.p) || 0); if (!(p > 0)) return;
@@ -5332,11 +5338,15 @@ function snRfTesto(x) {
   if (tot === base) { sel = snRfEsatto(x, prod, d.resto); if (!sel) { sel = snRfStima(prod, d.resto); aprox = !!sel; } }
   return { resto: d.resto, pagado: d.pagado, prod: sel ? snRfTxt(sel) : '', aprox: aprox };
 }
-function snRfFasciaHtml(x) {
+/* [seconda passata · ⚪ del banco] `cobra`: nel cobro, l'importo che dice «Queda» (c1Centro passa `cons(saldoPieno())`, la stessa espressione): con un
+   descuento scelto «Faltan» dice lo stesso numero di «Queda», e la riga piccola dice il resto senza descuento (i prodotti sono a prezzo pieno).
+   Senza `cobra` (il conto della mesa, dove il descuento non c'è) «Faltan» è il resto pieno. */
+function snRfFasciaHtml(x, cobra) {
   if (!snRfOn()) return ''; var t = snRfTesto(x); if (!t) return '';
+  var q = (cobra != null && isFinite(Number(cobra))) ? Math.round(Number(cobra)) : t.resto;
   return '<div class="snRf" role="status" style="margin:0 0 10px;padding:10px 12px;border-radius:12px;border:1.5px solid #f5b942;background:rgba(245,185,66,.14);color:#f3ead8">' +
-    '<div style="font-size:15px;font-weight:800">Faltan ' + P(t.resto) + (t.prod ? ': ' + snRfEsc(t.prod) : '') + '</div>' +
-    '<div style="font-size:12.5px;opacity:.85;margin-top:2px">Ya pagaron ' + P(t.pagado) +
+    '<div style="font-size:15px;font-weight:800">Faltan ' + P(q) + (t.prod ? ': ' + snRfEsc(t.prod) : '') + '</div>' +
+    '<div style="font-size:12.5px;opacity:.85;margin-top:2px">' + (q !== t.resto ? 'Con el descuento · sin descuento ' + P(t.resto) + ' · ' : '') + 'Ya pagaron ' + P(t.pagado) +
       (t.prod ? (t.aprox ? ' · productos aprox.: se pagó por monto' : '') : ' · no sé qué productos faltan: revísalo con la mesa') + '</div></div>';
 }
 function snRfTessera(x) { if (!snRfOn()) return ''; var d = snRfDe(x);
@@ -9372,6 +9382,7 @@ function vvAplica(v) {
      un taglio solo (`snRestoAplica`). */
   orden.forEach(function (k) { var x = mapa[k], pg = Math.round(parseFloat((_mp[k] || {}).pagado_seduta) || 0);
     if (pg > 0 && !x.libre) x.pagadoSrv = pg; });
+  if (typeof snRfOn === 'function' && snRfOn()) orden.forEach(function (k) { var x = mapa[k], ps = Math.round(parseFloat((_mp[k] || {}).parcial_seduta) || 0); if (ps > 0 && !x.libre) x.parcialSrv = ps; });   /* [16-dic · v0.15.98.136 · #125 R1, O1 del banco] snRf: la somma dei SOLI pagos parziali della seduta, campo che manderà il bordo R3; oggi assente ⇒ nessuna fascia */
   /* v0.8.5 · Alberto 07-nov: «la 997 ha ordini, ma VER dice todavía nada». Le righe del conto (`r.items`) il bordo le manda solo con
      CONTO_VISTA_ON, oggi spenta. Ma i pedidos vivi della mesa sono già nella vista (`mios`, `por_limpiar`) col loro `items_json`:
      «ya lleva» si legge da lì. I `pendientes` (QR non ancora accettati) non sono nel conto e restano fuori. Solo per mostrare. */
