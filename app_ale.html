@@ -481,18 +481,26 @@ function formaDe(res){
 function hoyOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaOperativoHoy()); }   // una lectura de otro día no se muestra como hoy
 /* v0.1.3.1 · el cobrado de AYER: GET /socios/resumen?dia=<ayer> (pinsita.soci_comparativa, la fila k 'hoy' = el día pedido), campo cobrado:
    Σ pagos_vigentes.monto, boletas sin propina. Es la misma cifra que la tarjeta «Ayer · Cobrado (boletas)» de socios.html (15-dic: 4.052.684). */
-/* v0.1.3.1 · vertice 16-dic «una meta sola» (Alberto 15-dic 20:30): OBJ es VENTA BRUTA, el cobrado no; la meta se pasa al cobrado igual que la de los
-   garzones, dividiendo por la MISMA constante del bordo: pinsita-borde src/objetivo_presupuesto.js r.171, export META_COBRADO_DIV = 1.0575 (sin el alza).
-   Si cambia allá, cambia aquí. Se escribe una vez sola. */
+/* ═══ BLOQUE COMÚN «METAS EN COBRADO» · INICIO · copia IDÉNTICA en app_ale.html y en socios.html (programa #123, 16-dic-2026): quien cambia uno cambia el otro ═══
+   Alberto 16-dic 10:41: «el OBJ va sobre las boletas, no sobre los pedidos; pasamos al 2 y al 3, el 1 queda atrás». Vertice 16-dic «una meta sola»
+   (Alberto 15-dic 20:30): OBJ es VENTA BRUTA y el cobrado no ⇒ la meta pasa al cobrado como la de los garzones, ÷ la MISMA constante del bordo:
+   pinsita-borde src/objetivo_presupuesto.js r.171, export META_COBRADO_DIV = 1.0575, sin el alza. Si cambia allá, cambia aquí (en los dos archivos).
+   OBJ 2 = piso, OBJ 3 = nivel; OBJ 1 no se muestra. Sin OBJ 3 no se inventa un nivel: piso solo, y el texto lo dice. */
 var META_COBRADO_DIV = 1.0575;
-function enCobrado(objVb){ var n = num(objVb); return n != null && n > 0 ? n / META_COBRADO_DIV : null; }
+function metaEnCobrado(objVb){ var n = (objVb == null || objVb === '') ? NaN : +objVb; return isFinite(n) && n > 0 ? n / META_COBRADO_DIV : null; }
+function metasSubtitulo(con3){ return 'Cobrado (boletas, sin propina) contra OBJ 2 (piso)' + (con3 ? ' y OBJ 3 (nivel), en cobrado' : ', en cobrado · OBJ 3 (nivel) todavía no está cargado en el sistema'); }
+var METAS_SIN_OBJ3_DIA = 'sin OBJ 3 para este día';
+/* el cobrado de un día desde /socios/resumen?dia=<d> (pinsita.soci_comparativa): la fila k 'hoy' cuyo dia es d, campo cobrado (Σ pagos_vigentes.monto, boletas sin propina) */
+function cobradoDeResumen(res, d){
+  var rs = res && Array.isArray(res.righe) ? res.righe : [];
+  for (var i = 0; i < rs.length; i++) { var r = rs[i]; if (r && r.k === 'hoy' && String(r.dia || '').slice(0, 10) === d) { var n = (r.cobrado == null || r.cobrado === '') ? NaN : +r.cobrado; return isFinite(n) ? n : null; } }
+  return null;
+}
+/* ═══ BLOQUE COMÚN «METAS EN COBRADO» · FIN ═══ */
 function diaAntes(s){ var d = new Date(String(s).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
 function ayerOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaAntes(diaOperativoHoy())); }
 function cobradoAyer(){
-  var o = S.ayer; if (!ayerOk(o) || !Array.isArray(o.res.righe)) return null;
-  var da = diaAntes(diaOperativoHoy());
-  for (var i = 0; i < o.res.righe.length; i++) { var r = o.res.righe[i]; if (r && r.k === 'hoy' && String(r.dia || '').slice(0, 10) === da) return num(r.cobrado); }
-  return null;
+  var o = S.ayer; return ayerOk(o) ? cobradoDeResumen(o.res, diaAntes(diaOperativoHoy())) : null;   // bloque común
 }
 function mesOk(o){ return !!(o && o.res && String(o.res.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
 function proyOk(o){ var v = o && o.res && o.res.valor; return !!(v && String(v.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
@@ -753,18 +761,17 @@ function pintaMetricas(){
      Sin obj3 en la respuesta (las filas OBJ3 aún no están, o soci_meta_dia todavía no las manda) NO se inventa un nivel: piso solo y se dice. */
   if (o) {
     var hoyD = diaOperativoHoy(), hF = filaHoy();
-    var filas = o.filter(function(d){ return d && (d.k === 'hoy' || d.k === 'ayer') && enCobrado(d.obj2) != null; });
+    var filas = o.filter(function(d){ return d && (d.k === 'hoy' || d.k === 'ayer') && metaEnCobrado(d.obj2) != null; });
     if (filas.length) {
-      var con3 = filas.some(function(d){ return enCobrado(d.obj3) != null; });
-      out += '<div class="card"><h3>Metas del día</h3><div class="mute">Cobrado (boletas, sin propina) contra OBJ 2 (piso)'
-        + (con3 ? ' y OBJ 3 (nivel), en cobrado' : ', en cobrado · OBJ 3 (nivel) todavía no está cargado en el sistema') + ' · ' + esc(sello(S.metas, 'metas')) + '</div>';
+      var con3 = filas.some(function(d){ return metaEnCobrado(d.obj3) != null; });
+      out += '<div class="card"><h3>Metas del día</h3><div class="mute">' + esc(metasSubtitulo(con3)) + ' · ' + esc(sello(S.metas, 'metas')) + '</div>';
       filas.forEach(function(d){
         var dd = String(d.dia).slice(0, 10), esHoy = d.k === 'hoy';
         var vv = esHoy ? (hF && dd === hoyD ? num(hF.venta) : null) : (dd === diaAntes(hoyD) ? cobradoAyer() : null);
-        var p2 = enCobrado(d.obj2), p3 = enCobrado(d.obj3);   // metas pasadas al cobrado (÷ META_COBRADO_DIV)
+        var p2 = metaEnCobrado(d.obj2), p3 = metaEnCobrado(d.obj3);   // bloque común: metas pasadas al cobrado (÷ META_COBRADO_DIV)
         var tit = '<div class="t"><span>' + (esHoy ? 'Hoy, hasta ahora' : 'Ayer') + ' · ' + esc(fechaLarga(dd)) + '</span><b>' + (vv == null ? '—' : peso(vv)) + '</b></div>';
         var txt3 = p3 != null ? ' · <span class="' + (vv != null && vv >= p3 ? 'up' : 'down') + '">' + (vv == null ? 'OBJ 3' : Math.round(vv / p3 * 100) + '% del nivel') + '</span> (OBJ 3 · ' + peso(p3) + ')'
-          : (con3 ? ' · sin OBJ 3 para este día' : '');
+          : (con3 ? ' · ' + esc(METAS_SIN_OBJ3_DIA) : '');
         if (vv == null) {
           out += '<div class="mdia">' + tit + '<div class="mute">Cobrado: ' + esc(porque(esHoy ? 'hoy' : 'ayer').c) + ' · piso OBJ 2 ' + peso(p2) + (p3 != null ? ' · nivel OBJ 3 ' + peso(p3) : '') + '</div></div>';
           return;
