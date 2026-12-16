@@ -7141,7 +7141,28 @@ async function snMisMesasAbiertas() {
    Le risposte di oggi: ok ⇒ «Turno cerrado» · dedup ⇒ «Ya cerraste» · `corte_ya_cerrado` ⇒ idem · `corte_no_disponible` ⇒ il suo mensaje · `mesas_abiertas` ·
    `exige:'motivo'` ⇒ il motivo · `mesa_a_saldo` · senza `borde:true` (rete, need:'gas') ⇒ «no sé si entró», la stessa chiave al ritocco. A leve spente:
    il bottone non c'è e il corte resta nella sala de siempre (`sala.html?vieja=1`). */
-var SNCIE = { paso: 0, data: null, res: null, motivo: '', pasar: false, uid: '', uidMonto: null, vuelo: false, ok: false, conf: '', confVuelo: false };
+var SNCIE = { paso: 0, data: null, res: null, motivo: '', pasar: false, uid: '', uidMonto: null, vuelo: false, ok: false, conf: '', confVuelo: false, saldo: null };
+/* ═══ [16-dic · v0.15.98.137 · PROGRAMMATRICE #125 R4 «A, avviso», 16-dic 11:01] LE MESAS CHE PASSANO CON UN RESTO NON PASSANO IN SILENZIO ═══
+   Il bordo R4 (src/corte_saldo.js, leva CORTE_SALDO_AVISO_ON) chiede la conferma solo a chi dichiara `sabe_saldo:true` (booleano): la risposta
+   `{ok:false, borde:true, error:'confirma_saldo', mesas:[{mesa, falta}]}` arriva quando il corte NON ha scritto niente. Qui:
+   · `SNCIE.saldo = {uid, mesas, mensaje, visto}`: la scheda «Antes de cerrar tu turno», una riga «Mesa 74: faltan $10.980» per mesa;
+   · «Confirmo, las paso y cierro mi turno» rimanda la STESSA richiesta con lo STESSO `uid` (la chiave del corte) e `saldo_visto` = le mesas viste;
+   · se torna `confirma_saldo` (una mesa nuova a saldo nel frattempo) la scheda si ridisegna e la conferma riparte da capo;
+   · «Volver» torna a «Mi corte» senza aver scritto niente; un nuovo giro (snCieApri, snCiePaso2) dimentica la domanda;
+   · «Turno cerrado»: `traspasos[i].falta > 0` ⇒ «Mesa N · faltan $X · pasó a <erede>».
+   Un bordo senza R4 (leva spenta o versione vecchia) ignora `sabe_saldo`, non manda mai `confirma_saldo` né `falta`: il vetro fa come la .136. */
+function snCieSaldo() {
+  var s = SNCIE.saldo || { mesas: [] }; SNCIE.paso = 22;
+  snCieRender(snCieH('Antes de cerrar tu turno', snCieEsc(s.mensaje || 'Estas mesas pasan con saldo por cobrar.')) +
+    snCieBox((s.mesas || []).map(function (m) { return '<div style="padding:6px 0;border-bottom:1px solid rgba(243,234,216,.12);font-size:15px">Mesa ' + snCieEsc(m.mesa) + ': faltan <b style="color:#f3c96a">' + P(Math.round(+m.falta || 0)) + '</b></div>'; }).join(''), 'warn') +
+    '<button type="button" class="vb pieno" ' + SNC_B + ' onclick="this.disabled=true;snCieSaldoConfirma()">Confirmo, las paso y cierro mi turno</button>' +
+    '<button type="button" class="vb sec" ' + SNC_B + ' onclick="SNCIE.saldo=null;snCiePaso1()">Volver</button>');
+}
+function snCieSaldoConfirma() {
+  if (!SNCIE.saldo) return;
+  SNCIE.saldo.visto = (SNCIE.saldo.mesas || []).map(function (m) { return String(m.mesa); });
+  return snCieEnvia();
+}
 var SN_CIE_MOT = { propina_no_declarada: 'Propina que no declaré en el sistema', vuelto_mal_dado: 'Di mal un vuelto', pago_en_otra_mesa: 'Cobré y quedó anotado en otra mesa',
   cuenta_no_cobrada: 'Una cuenta que no alcancé a cobrar', error_al_contar: 'Me equivoqué al contar', otro: 'Otro' };
 function snCieOn() { return !VV.demo && !!VV.codigo && !(typeof SNJL !== 'undefined' && SNJL) && !!(SN && SN.atto1 && SN.corteBorde); }
@@ -7180,7 +7201,7 @@ function snCieBox(inner, tono) { return '<div style="margin:8px 0;padding:10px 1
 function snCieFuori() { return '<button type="button" class="vb sec" ' + SNC_B + ' onclick="snCieChiudi()">Salir sin cerrar</button>'; }
 async function snCieApri() {
   if (!snCieOn() || SNCIE.vuelo) return;
-  snSalirChiudi(); SNCIE.paso = 1; SNCIE.res = null; SNCIE.motivo = ''; SNCIE.pasar = false;
+  snSalirChiudi(); SNCIE.paso = 1; SNCIE.res = null; SNCIE.motivo = ''; SNCIE.pasar = false; SNCIE.saldo = null;
   snCieRender(snCieH('🧾 Mi corte', 'Mirando tus mesas…'));
   SNCIE.vuelo = true;
   var ab = await snMisMesasAbiertas(), est = await snCaja({ verbo: 'estado_mesero' });
@@ -7214,7 +7235,7 @@ function snCiePaso1() {
   snCieRender(h + snCieFuori());
 }
 async function snCiePaso2() {
-  SNCIE.paso = 21; SNCIE.motivo = ''; SNCIE.res = null;
+  SNCIE.paso = 21; SNCIE.motivo = ''; SNCIE.res = null; SNCIE.saldo = null;
   snCieRender(snCieH('🧾 Mi corte', 'Leyendo tus retiros…'));
   var r = await snCaja({ verbo: 'estado_mesero' });
   if (!r || !r.ok) { snCieRender(snCieH('🧾 Mi corte') + snCieBox('No pude leer tus retiros. Reintenta — si sigue igual, avísale al JL.', 'warn') +
@@ -7239,8 +7260,10 @@ async function snCieEnvia() {
   if (SNCIE.res && SNCIE.res.exige === 'motivo' && !SNCIE.motivo) { flash('⚠️ Elige el motivo'); return; }
   var monto = SNCIE.uidMonto2 || 0, _d = new Date(), _m = _d.getHours() * 60 + _d.getMinutes();
   var body = { action: 'cerrarMesero', local: VV.LOCAL, codigo: VV.codigo, nombre: VV.nombre, franja: (_m < 6 * 60 || _m >= 19 * 60 + 30) ? 'noche' : 'dia',
-    uid: snCieUid(monto), efectivo_declarado: monto, motivo: SNCIE.motivo || '', pasar_mesas: !!SNCIE.pasar };
+    uid: (SNCIE.saldo && SNCIE.saldo.uid) || snCieUid(monto), efectivo_declarado: monto, motivo: SNCIE.motivo || '', pasar_mesas: !!SNCIE.pasar };
   if (SNCIE.pasar && SN.corteTras) body.pasar_mesas_borde = true;
+  body.sabe_saldo = true;   // [v0.15.98.137 · #125 R4] booleano: questo vetro sa rispondere a confirma_saldo (un bordo senza R4 lo ignora)
+  if (SNCIE.saldo && SNCIE.saldo.visto) body.saldo_visto = SNCIE.saldo.visto.slice();   // [R4] la conferma: le mesas viste, stesso uid
   SNCIE.vuelo = true; var r = null;
   try {
     var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000);
@@ -7254,8 +7277,11 @@ async function snCieEnvia() {
       '<button type="button" class="vb pieno" ' + SNC_B + ' onclick="this.disabled=true;snCieEnvia()">Listo</button>' + snCieFuori());
     return;
   }
-  if (r.ok) { snCieBrucia(); SNCIE.ok = true; if (r.dedup) snCiePaso4Dedup(r); else snCiePaso4(r); return; }
-  if (r.error === 'corte_ya_cerrado') { snCieBrucia(); SNCIE.ok = true; snCiePaso4Dedup(r); return; }
+  if (r.ok) { SNCIE.saldo = null; snCieBrucia(); SNCIE.ok = true; if (r.dedup) snCiePaso4Dedup(r); else snCiePaso4(r); return; }
+  if (r.error === 'corte_ya_cerrado') { SNCIE.saldo = null; snCieBrucia(); SNCIE.ok = true; snCiePaso4Dedup(r); return; }
+  if (r.error === 'confirma_saldo' && Array.isArray(r.mesas) && r.mesas.length) {   // [v0.15.98.137 · #125 R4] il corte non ha scritto niente: la scheda, stesso uid
+    SNCIE.saldo = { uid: body.uid, mesas: r.mesas, mensaje: r.mensaje || '', visto: null }; snCieSaldo(); return;
+  }
   if (r.error === 'corte_no_disponible') { snCieRender(snCieH('🧾 Mi corte') + snCieBox(snCieEsc(r.mensaje || 'No se pudo cerrar tu turno. Avísale al JL.'), 'warn') + snCieFuori()); return; }
   if (r.exige === 'motivo') { SNCIE.res = r; snCiePaso3(r); return; }
   if (r.error === 'mesas_abiertas' || r.error === 'mesa_a_saldo') {
@@ -7310,6 +7336,8 @@ function snCiePaso4(r) {
       snCieRiga(d === 0 ? 'Cuadra exacto' : (d < 0 ? 'Faltan' : 'Sobran'), d === 0 ? '✓' : P(Math.abs(d)), ';color:' + (Math.abs(d) > (r.tolerancia || 2000) ? '#ff6b6b' : '#8fd694')), Math.abs(d) > (r.tolerancia || 2000) ? 'warn' : 'ok') +
     snCiePropBox(r);   // [v0.15.98 · AUT-1206] il riquadro della propina: netto del bordo, o «Propinas que cobraste» al pozo
   if (r.traspasos && r.traspasos.length) h += snCieBox('<b>🔄 Pasaste ' + r.traspasos.length + ' mesa(s)</b>' + r.traspasos.map(function (t) { return snCieRiga('Mesa ' + snCieEsc(t.mesa) + ' → <b>' + (t.al_jl ? 'el JL' : snCieEsc(t.a)) + '</b>', P(t.consumo || 0)); }).join(''), 'ok');
+  var _csa = (r.traspasos || []).filter(function (t) { return t && Math.round(+t.falta || 0) > 0; });   // [v0.15.98.137 · #125 R4] solo un bordo R4 manda `falta`
+  if (_csa.length) h += snCieBox('<b>💸 Pasaron con saldo por cobrar</b>' + _csa.map(function (t) { return '<div style="padding:6px 0;border-bottom:1px solid rgba(243,234,216,.12);font-size:15px">Mesa ' + snCieEsc(t.mesa) + ' · faltan <b style="color:#f3c96a">' + P(Math.round(+t.falta)) + '</b> · pasó a ' + (t.al_jl ? 'el JL' : snCieEsc(t.a)) + '</div>'; }).join(''), 'warn');
   if (r.mesas_abiertas && r.mesas_abiertas.length) h += snCieBox('Quedaron ' + r.mesas_abiertas.length + ' mesa(s) abiertas a tu nombre por ' + P(r.monto_abierto || 0) + ': ' + r.mesas_abiertas.map(function (m) { return 'mesa ' + snCieEsc(m.mesa); }).join(', ') + '. El JL ya lo sabe.', 'warn');
   snCieRender(h + '<button type="button" class="vb pieno" ' + SNC_B + ' onclick="snCieListo()">Listo — me voy</button><div style="font-size:13px;opacity:.8">Quedó firmado a tu nombre. Si hay un error, avísale al JL.</div>');
 }

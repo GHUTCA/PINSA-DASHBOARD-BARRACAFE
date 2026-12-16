@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.101</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.102</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.101'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.102'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -2464,14 +2464,19 @@ var SL = { mesas: null, ignote: 0, srvTs: 0, locTs: 0, edad: null, err: '', inVo
 var SL_EDAD_MAX_S = 60;   // [seconda passata · O3 del banco] oltre, la sezione dice «Datos de hace N min» (`foto_edad_s` di /saldi; null = letto da PG, fresco)
 /* [seconda passata · ⚪ del banco] con salLocale, come cumple_on e le altre leve del jl: il locale passa da LOC_PG (RIESCO ⇒ «RSC»), stessa regola di levaLocali per il resto */
 function slOn() { return !DEMO && salLocale('saldo_lista_jl_on'); }
-/* pura: le righe della sezione, ordinate per minuti fermi (i più alti in alto; senza ora del pago in fondo) */
+/* [16-dic · v0.6.102 · PROGRAMMATRICE #125 R4 «A, avviso»] una mesa passata con saldo da un corte (`pasada_con_saldo: {de, a, ts}` di /saldi, solo
+   a leva CORTE_SALDO_AVISO_ON del bordo) è rossa SUBITO, senza aspettare SL_ROJO_MIN, e sta in alto: «pasó con saldo al cerrar turno (de → a, HH:MM)».
+   Un bordo senza R4 non manda il campo: le righe del jl v0.6.101. */
+function slPasHora(ts) { var d = new Date(Number(ts) || 0); try { return d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Santiago' }); } catch (e) { return d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }); } }
+/* pura: le righe della sezione, ordinate per minuti fermi (i più alti in alto; senza ora del pago in fondo); [R4] le passate con saldo prima di tutte */
 function slRighe(mesas, srvTs, locTs, now) {
   var adesso = (Number(srvTs) || now) + Math.max(0, now - (Number(locTs) || now));
   return (mesas || []).filter(function (q) { return q && Math.round(Number(q.resto)) > 0; }).map(function (q) {
-    var ult = Number(q.ts_ultimo_pago) || 0, ms = ult ? Math.max(0, adesso - ult) : null;
+    var ult = Number(q.ts_ultimo_pago) || 0, ms = ult ? Math.max(0, adesso - ult) : null, p0 = q.pasada_con_saldo;
+    var pas = (p0 && typeof p0 === 'object' && Number(p0.ts) > 0) ? { de: String(p0.de || ''), a: String(p0.a || ''), ts: Number(p0.ts) } : null;   // [R4] il segno del corte, o niente
     return { m: String(q.mesa), gz: (Array.isArray(q.meseros) ? q.meseros : []).filter(Boolean).join(', '), resto: Math.round(Number(q.resto)),
-      min: ms == null ? null : Math.floor(ms / 60000), rojo: ms != null && ms > SL_ROJO_MIN * 60000 };
-  }).sort(function (a, b) { return ((b.min == null ? -1 : b.min) - (a.min == null ? -1 : a.min)) || (a.m < b.m ? -1 : a.m > b.m ? 1 : 0); });
+      min: ms == null ? null : Math.floor(ms / 60000), rojo: !!pas || (ms != null && ms > SL_ROJO_MIN * 60000), pas: pas };
+  }).sort(function (a, b) { return ((b.pas ? 1 : 0) - (a.pas ? 1 : 0)) || ((b.min == null ? -1 : b.min) - (a.min == null ? -1 : a.min)) || (a.m < b.m ? -1 : a.m > b.m ? 1 : 0); });
 }
 function slHtml() {
   if (!slOn()) return '';
@@ -2480,7 +2485,8 @@ function slHtml() {
   if (!r.length && !SL.ignote) return '';
   return '<div class="vetro' + (r.some(function (x) { return x.rojo; }) ? ' alerta' : '') + '" id="slBox"><h4>Mesas con saldo hoy</h4>' + r.map(function (x) {
     var st = x.rojo ? ' style="color:var(--urge);font-weight:800"' : '';
-    return '<div class="riga"><span><b>Mesa ' + esc(x.m) + '</b><small' + st + '>' + esc(x.gz || 'sin garzón') + (x.min != null ? ' · último pago hace ' + x.min + '′' : '') + '</small></span>' +
+    return '<div class="riga"><span><b>Mesa ' + esc(x.m) + '</b><small' + st + '>' + esc(x.gz || 'sin garzón') + (x.min != null ? ' · último pago hace ' + x.min + '′' : '') + '</small>' +
+      (x.pas ? '<small' + st + '>pasó con saldo al cerrar turno (' + esc(x.pas.de || '¿?') + ' → ' + esc(x.pas.a || '¿?') + ', ' + esc(slPasHora(x.pas.ts)) + ')</small>' : '') + '</span>' +
       '<span class="st"' + st + '>falta ' + pesos(x.resto) + '</span></div>'; }).join('') +
     (SL.ignote ? '<p style="font-size:12px;color:var(--ink2)">' + (SL.ignote === 1 ? 'Hay 1 mesa con pagos que no sé medir' : 'Hay ' + SL.ignote + ' mesas con pagos que no sé medir') + ': mírala en la sala.</p>' : '') +
     (SL.edad != null && SL.edad > SL_EDAD_MAX_S ? '<p style="font-size:11px;color:var(--ink3)">Datos de hace ' + Math.max(1, Math.round(SL.edad / 60)) + ' min.</p>' : '') +
