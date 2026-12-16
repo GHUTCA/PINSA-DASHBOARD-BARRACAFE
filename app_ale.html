@@ -8,7 +8,8 @@
        el BORDE con el `loc` de la firma (X-Firma), nunca esta página.
      De dónde (todas rutas de sólo lectura que ya existen; ninguna nueva):
        GET /socios/hoy?loc=      (SOCIOS_HOY_ON)  → righe[0] de pinsita.soci_hoy: venta, venta_sp, cierre_sp, por_cobrar, cuentas_hoy, vivas, cerradas, max4s, curva, curva_mesas
-       GET /socios/metas?loc=&dia= (SOCIOS_METAS_ON) → righe.dias[{k,dia,venta,obj1,obj2}] de pinsita.soci_meta_dia
+       GET /socios/metas?loc=&dia= (SOCIOS_METAS_ON) → righe.dias[{k,dia,venta,obj1,obj2}] de pinsita.soci_meta_dia (v0.1.3.1: se usan obj2 y, si llega, obj3)
+       GET /socios/resumen?loc=&dia=<ayer> (SOCIOS_ON) → righe[{k:'hoy', dia, cobrado, …}] de pinsita.soci_comparativa (v0.1.3.1: el cobrado de ayer)
        GET /socios/mes?loc=&mes= (SOCIOS_ON)      → righe {meta, normal, dias[{dia,n,total}], meses[{mes,total}]} de pinsita.soci_mes
        GET /socios/luz?loc=&q=   (LUZ_V1_ON / LUZ_B_ON) → { estado, texto, fuente, datos_al, valor, leido_ts } de pinsita.ale_luz
          · q=venta_semana (31) → valor {desde, hasta, venta, pagos, propina}
@@ -49,7 +50,11 @@
      v0.1.3 sobre v0.1.2.1 (16-dic, los commits de v0.1.3 hasta a0e8a60 encima de 0969faa): la TENDENCIA del Día va encima de la cura de privacidad; la clave
        nueva «tend» pasa por la clave por usuario (guarda/lee con G) y se pinta de lo guardado sólo con la sesión confirmada (pintaGuardado).
        Dos huecos del banco 8aa82501 cerrados: (3) al cargar, sin una sesión firmada viva (sin token, `exp` vencido, sesión vencida o sin `u`)
-       se borran todas las claves app_ale_v1:*; (5) un 403 borra lo guardado y limpia la pantalla siempre, también después de un primer aviso. -->
+       se borran todas las claves app_ale_v1:*; (5) un 403 borra lo guardado y limpia la pantalla siempre, también después de un primer aviso.
+     v0.1.3.1 (16-dic, programa #123, 10:41): SÓLO la tarjeta «Metas del día» de Métricas. La medida pasa del consumo (pedidos) al COBRADO (boletas,
+       sin propina): Hoy = soci_hoy.venta, Ayer = soci_comparativa.cobrado (lectura nueva «ayer», /socios/resumen, ruta que ya existe, guardada por usuario
+       como las demás). Las metas: OBJ 2 = piso, OBJ 3 = nivel, OBJ 1 sale de la tarjeta. Sin obj3 en /socios/metas: piso solo, y la tarjeta lo dice.
+       La testata, la tendencia y todo lo demás quedan como en v0.1.3. -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -307,7 +312,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   <section class="pane" id="p-gra"><div id="gra"></div></section>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.3 · 16-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.3.1 · 16-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -435,12 +440,12 @@ function mensajeCorto(c){
 }
 
 /* ════════ EL ESTADO: lo último leído de cada fuente ════════ */
-var S = { hoy: null, metas: null, mes: null, sem: null, proy: null, tend: null };   // cada uno {res, t, red:'' | 'actualizando…' | 'no pude actualizar'}
+var S = { hoy: null, metas: null, mes: null, sem: null, proy: null, tend: null, ayer: null };   // cada uno {res, t, red:'' | 'actualizando…' | 'no pude actualizar'}
 var PER = 'dia';
 var FALLO = {};   // la última lectura fallida de cada fuente, también cuando no hay nada guardado: {code, det, status, t} · null si la última salió bien
 var VUELO = {};   // v0.1.2 · la fuente que está leyendo ahora mismo
 var FIN = {};     // v0.1.2 · la hora en que terminó la última lectura de cada fuente (bien o mal), para el diagnóstico
-var NOMBRE = { hoy: 'Día (socios/hoy)', metas: 'Metas (socios/metas)', mes: 'Mes (socios/mes)', sem: 'Sem (LUZ venta_semana)', proy: 'Mes (LUZ proyeccion_mes)', tend: 'Día (LUZ venta_hoy · tendencia)' };
+var NOMBRE = { hoy: 'Día (socios/hoy)', metas: 'Metas (socios/metas)', mes: 'Mes (socios/mes)', sem: 'Sem (LUZ venta_semana)', proy: 'Mes (LUZ proyeccion_mes)', tend: 'Día (LUZ venta_hoy · tendencia)', ayer: 'Ayer (socios/resumen · cobrado)' };
 
 /* v0.1.2 · POR QUÉ una fuente no se muestra: nunca una barra vacía muda. {c: corto para la barra, l: largo para frase y Métricas, e: estado para el diagnóstico} */
 function codTxt(f){ return f.code + (f.det ? ' · ' + f.det : ''); }
@@ -453,6 +458,10 @@ function porque(k){
     if ((k === 'hoy' || k === 'metas') && !hoyOk(o)) {
       var rd = String(o.res.dia || '').slice(0, 10);
       return { c: 'Llegó de otro día (' + (dm(rd) || 'sin día') + ', hoy ' + dm(hoy) + ')', l: 'Llegó la lectura de otro día: ' + (rd || 'sin día') + '; el día operativo de hoy es ' + hoy + '. No la muestro como hoy.', e: 'otro día ' + (rd || '—') };
+    }
+    if (k === 'ayer' && !ayerOk(o)) {   // v0.1.3.1 · la lectura de ayer tiene que ser del día operativo anterior
+      var ra = String(o.res.dia || '').slice(0, 10), da = diaAntes(hoy);
+      return { c: 'Llegó de otro día (' + (dm(ra) || 'sin día') + ', ayer ' + dm(da) + ')', l: 'Llegó la lectura de otro día: ' + (ra || 'sin día') + '; ayer fue ' + da + '. No la muestro como ayer.', e: 'otro día ' + (ra || '—') };
     }
     if (k === 'mes' && !mesOk(o)) { var rm = String(o.res.mes || '').slice(0, 7); return { c: 'Llegó de otro mes (' + (rm || 'sin mes') + ')', l: 'Llegó la lectura de otro mes: ' + (rm || 'sin mes') + '; este mes es ' + hoy.slice(0, 7) + '.', e: 'otro mes ' + (rm || '—') }; }
     if (k === 'proy' && !proyOk(o)) { var rp = String((o.res.valor && o.res.valor.mes) || '').slice(0, 7); return { c: 'Llegó de otro mes (' + (rp || 'sin mes') + ')', l: 'La proyección llegó de otro mes: ' + (rp || 'sin mes') + '; este mes es ' + hoy.slice(0, 7) + '.', e: 'otro mes ' + (rp || '—') }; }
@@ -470,6 +479,16 @@ function formaDe(res){
 }
 
 function hoyOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaOperativoHoy()); }   // una lectura de otro día no se muestra como hoy
+/* v0.1.3.1 · el cobrado de AYER: GET /socios/resumen?dia=<ayer> (pinsita.soci_comparativa, la fila k 'hoy' = el día pedido), campo cobrado:
+   Σ pagos_vigentes.monto, boletas sin propina. Es la misma cifra que la tarjeta «Ayer · Cobrado (boletas)» de socios.html (15-dic: 4.052.684). */
+function diaAntes(s){ var d = new Date(String(s).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
+function ayerOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaAntes(diaOperativoHoy())); }
+function cobradoAyer(){
+  var o = S.ayer; if (!ayerOk(o) || !Array.isArray(o.res.righe)) return null;
+  var da = diaAntes(diaOperativoHoy());
+  for (var i = 0; i < o.res.righe.length; i++) { var r = o.res.righe[i]; if (r && r.k === 'hoy' && String(r.dia || '').slice(0, 10) === da) return num(r.cobrado); }
+  return null;
+}
 function mesOk(o){ return !!(o && o.res && String(o.res.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
 function proyOk(o){ var v = o && o.res && o.res.valor; return !!(v && String(v.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
 /* v0.1.3 · la tendencia del Día (valor.tendencia de venta_hoy). El día operativo de la lectura: de datos_al (fecha sola, o una hora → menos 6 h
@@ -703,6 +722,7 @@ function leerTodo(){
   leer('sem', '/socios/luz' + q + '&q=venta_semana', function(r){ return r.valor && typeof r.valor === 'object'; });
   leer('proy', '/socios/luz' + q + '&q=proyeccion_mes', function(r){ return r.valor && typeof r.valor === 'object'; });
   leer('tend', '/socios/luz' + q + '&q=venta_hoy', function(r){ return r.valor && typeof r.valor === 'object'; });   // v0.1.3 · valor.tendencia
+  leer('ayer', '/socios/resumen' + q + '&dia=' + diaAntes(hoy), function(r){ return Array.isArray(r.righe); });   // v0.1.3.1 · el cobrado de ayer
 }
 var ULTIMA = 0;
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && SESION && Date.now() - ULTIMA > 60000) { ULTIMA = Date.now(); leerTodo(); } });
@@ -722,18 +742,35 @@ function pintaMetricas(){
   } else out += '<div class="card"><h3>Hoy</h3><div class="mute">' + esc(porque('hoy').l) + '</div></div>';
 
   var o = S.metas && hoyOk(S.metas) && S.metas.res.righe && Array.isArray(S.metas.res.righe.dias) ? S.metas.res.righe.dias : null;
+  /* v0.1.3.1 · 16-dic 10:41 «el OBJ va sobre las boletas, no sobre los pedidos; pasamos al 2 y al 3, el 1 queda atrás»:
+     la medida es el COBRADO (boletas, sin propina): Hoy = soci_hoy.venta (la misma cifra de la tarjeta «Cobrado» de arriba), Ayer = soci_comparativa.cobrado
+     (/socios/resumen). Las metas siguen saliendo de /socios/metas: OBJ 2 = piso, OBJ 3 = nivel; OBJ 1 ya no se muestra. El consumo (d.venta) no se usa.
+     Sin obj3 en la respuesta (las filas OBJ3 aún no están, o soci_meta_dia todavía no las manda) NO se inventa un nivel: piso solo y se dice. */
   if (o) {
-    var filas = o.filter(function(d){ return d && num(d.obj1) != null && num(d.obj2) != null && num(d.venta) != null; });
+    var hoyD = diaOperativoHoy(), hF = filaHoy();
+    var filas = o.filter(function(d){ return d && (d.k === 'hoy' || d.k === 'ayer') && num(d.obj2) != null && num(d.obj2) > 0; });
     if (filas.length) {
-      out += '<div class="card"><h3>Metas del día</h3><div class="mute">Consumo (pedidos, con IVA, sin propina) contra OBJ 1 (piso) y OBJ 2 · ' + esc(sello(S.metas, 'metas')) + '</div>';
+      var con3 = filas.some(function(d){ return num(d.obj3) != null && num(d.obj3) > 0; });
+      out += '<div class="card"><h3>Metas del día</h3><div class="mute">Cobrado (boletas, sin propina) contra OBJ 2 (piso)'
+        + (con3 ? ' y OBJ 3 (nivel)' : ' · OBJ 3 (nivel) todavía no está cargado en el sistema') + ' · ' + esc(sello(S.metas, 'metas')) + '</div>';
       filas.forEach(function(d){
-        var vv = num(d.venta), a1 = num(d.obj1), a2 = num(d.obj2), top = Math.max(a1, a2, vv) || 1;
-        out += '<div class="mdia"><div class="t"><span>' + (d.k === 'hoy' ? 'Hoy, hasta ahora' : 'Ayer') + ' · ' + esc(fechaLarga(String(d.dia).slice(0, 10))) + '</span><b>' + peso(vv) + '</b></div>'
-          + '<div class="mbar"><i style="width:' + Math.min(100, vv / top * 100) + '%"></i><u style="left:' + (a1 / top * 100) + '%"></u></div>'
-          + '<div class="mute"><span class="' + (vv >= a1 ? 'up' : 'down') + '">' + (a1 > 0 ? Math.round(vv / a1 * 100) + '% de OBJ 1' : 'OBJ 1') + '</span> (' + peso(a1) + ') · <span class="' + (vv >= a2 ? 'up' : 'down') + '">' + (a2 > 0 ? Math.round(vv / a2 * 100) + '% de OBJ 2' : 'OBJ 2') + '</span> (' + peso(a2) + ')</div></div>';
+        var dd = String(d.dia).slice(0, 10), esHoy = d.k === 'hoy';
+        var vv = esHoy ? (hF && dd === hoyD ? num(hF.venta) : null) : (dd === diaAntes(hoyD) ? cobradoAyer() : null);
+        var p2 = num(d.obj2), p3 = num(d.obj3); if (!(p3 > 0)) p3 = null;
+        var tit = '<div class="t"><span>' + (esHoy ? 'Hoy, hasta ahora' : 'Ayer') + ' · ' + esc(fechaLarga(dd)) + '</span><b>' + (vv == null ? '—' : peso(vv)) + '</b></div>';
+        var txt3 = p3 != null ? ' · <span class="' + (vv != null && vv >= p3 ? 'up' : 'down') + '">' + (vv == null ? 'OBJ 3' : Math.round(vv / p3 * 100) + '% del nivel') + '</span> (OBJ 3 · ' + peso(p3) + ')'
+          : (con3 ? ' · sin OBJ 3 para este día' : '');
+        if (vv == null) {
+          out += '<div class="mdia">' + tit + '<div class="mute">Cobrado: ' + esc(porque(esHoy ? 'hoy' : 'ayer').c) + ' · piso OBJ 2 ' + peso(p2) + (p3 != null ? ' · nivel OBJ 3 ' + peso(p3) : '') + '</div></div>';
+          return;
+        }
+        var top = Math.max(p2, p3 || 0, vv) || 1;
+        out += '<div class="mdia">' + tit
+          + '<div class="mbar"><i style="width:' + Math.min(100, vv / top * 100) + '%"></i><u style="left:' + (p2 / top * 100) + '%"></u></div>'
+          + '<div class="mute"><span class="' + (vv >= p2 ? 'up' : 'down') + '">' + Math.round(vv / p2 * 100) + '% del piso</span> (OBJ 2 · ' + peso(p2) + ')' + txt3 + '</div></div>';
       });
       out += '</div>';
-    } else out += '<div class="card"><h3>Metas del día</h3><div class="mute">Llegó sin metas con OBJ 1, OBJ 2 y consumo (forma) · ' + esc(sello(S.metas, 'metas')) + '</div></div>';
+    } else out += '<div class="card"><h3>Metas del día</h3><div class="mute">Llegó sin el piso (OBJ 2) para hoy ni para ayer (forma) · ' + esc(sello(S.metas, 'metas')) + '</div></div>';
   } else out += '<div class="card"><h3>Metas del día</h3><div class="mute">' + esc(porque('metas').l) + '</div></div>';
 
   var pv = S.proy && proyOk(S.proy) ? S.proy.res.valor : null, m = mesDe(S.mes);
@@ -1030,7 +1067,7 @@ if (window.PinsitaAuth && typeof PinsitaAuth.logout === 'function' && !PinsitaAu
    Antes de la sesión confirmada no se pinta nada guardado: sin usuario no hay clave (G null). */
 estrella(); frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
 function pintaGuardado(){
-  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend'].forEach(function(k){ if (S[k]) return; var o = lee(k); if (o) { o.red = ''; o.cache = true; S[k] = o; } });
+  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend', 'ayer'].forEach(function(k){ if (S[k]) return; var o = lee(k); if (o) { o.red = ''; o.cache = true; S[k] = o; } });
   frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
 }
 
@@ -1039,8 +1076,8 @@ var MIC_PERM = 'no se sabe';
 function pintaDiag(){
   var d = $('diag'); if (!d) return;
   var L = [];
-  ['hoy', 'tend', 'metas', 'sem', 'proy', 'mes'].forEach(function(k){
-    var p, f = FALLO[k], ok = k === 'hoy' ? !!filaHoy() : k === 'tend' ? !!tendDe() : k === 'metas' ? !!(S.metas && hoyOk(S.metas)) : k === 'mes' ? !!(S.mes && mesOk(S.mes)) : k === 'proy' ? !!(S.proy && proyOk(S.proy)) : !!(S.sem && S.sem.res && S.sem.res.valor && num(S.sem.res.valor.venta) != null);
+  ['hoy', 'tend', 'metas', 'ayer', 'sem', 'proy', 'mes'].forEach(function(k){
+    var p, f = FALLO[k], ok = k === 'hoy' ? !!filaHoy() : k === 'tend' ? !!tendDe() : k === 'ayer' ? cobradoAyer() != null : k === 'metas' ? !!(S.metas && hoyOk(S.metas)) : k === 'mes' ? !!(S.mes && mesOk(S.mes)) : k === 'proy' ? !!(S.proy && proyOk(S.proy)) : !!(S.sem && S.sem.res && S.sem.res.valor && num(S.sem.res.valor.venta) != null);
     p = ok && !VUELO[k] && !(f && f.code) ? 'ok' : porque(k).e;
     L.push(NOMBRE[k] + ': ' + p + (f && f.code ? ' · ' + codTxt(f) + (f.status ? ' · http ' + f.status : '') : '') + (FIN[k] ? ' · ' + hhmm(FIN[k]) : '') + (S[k] && S[k].t ? ' · guardado ' + hhmm(S[k].t) : ''));
   });
