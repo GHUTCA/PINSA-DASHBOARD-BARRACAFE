@@ -30,7 +30,11 @@
        (y se pintan al cambiar de pestaña) · un micrófono colgado (sin onstart en 4 s) se descarta al tocar otra vez y se enciende uno nuevo ·
        la tarjeta «Hola, soy LUZ» sólo al abrir: se cierra sola a los 6 s, a la primera pregunta o al primer toque; la estrella la vuelve a abrir ·
        Sem: valor.feriados_sp / feriados_hoy se dicen junto a la tendencia, y con feriado una tendencia negativa no pinta la barra en rojo ·
-       el aviso de acceso dice el rol, nunca el nombre del usuario. -->
+       el aviso de acceso dice el rol, nunca el nombre del usuario.
+     v0.1.2.1 (16-dic, privacidad, banco f5f9310): lo guardado en el teléfono va por local Y por usuario
+       (app_ale_v1:<LOC>:@<huella FNV-1a de la u firmada>:<dato>), nunca el nombre en claro; nada guardado se pinta antes de la sesión
+       confirmada; todo logout, un 403 y un rol no socio borran las claves app_ale_v1:*; al entrar se borran las de otro usuario;
+       las viejas sin usuario se borran al cargar y no se leen. -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -288,7 +292,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   <section class="pane" id="p-gra"><div id="gra"></div></section>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.2 · 15-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.2.1 · 16-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -317,7 +321,25 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
 var BORDE = 'https://pinsita-borde.alberto-agostini.workers.dev';
 var CARGOS = ['SOCIO', 'GG'];
 var LOC = ((location.search.match(/[?&]loc=([a-z]+)/i) || [])[1] || 'BKS').toUpperCase();
-var G = 'app_ale_v1:' + LOC + ':';          // lo guardado en el teléfono: una clave por dato y local
+/* lo guardado en el teléfono: una clave por dato, local y USUARIO (cura de privacidad del banco f5f9310): app_ale_v1:<LOC>:@<huella>:<dato>.
+   La huella es FNV-1a 32 bits de la `u` firmada (separación, no secreto): nunca el nombre en claro. Sin usuario conocido G es null y no se lee
+   ni se escribe nada. Las claves viejas sin «@» (v0.1.2/v0.1.3/v0.1.4) se borran al cargar y no se leen nunca; las de OTRO usuario se borran al entrar. */
+var PFX = 'app_ale_v1:';
+var G = null;
+function huella(u){ var h = 0x811c9dc5, s = 'app_ale|' + u; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return ('0000000' + h.toString(16)).slice(-8); }
+/* el usuario: la `u` del cuerpo de la firma (el token {u, r, loc, exp} que el borde verifica); sin firma o sin `u`, nadie */
+function usuarioFirmado(){
+  try {
+    var t = (window.PinsitaAuth && PinsitaAuth.firma()) || ''; if (t.indexOf('.') <= 0) return '';
+    var b = t.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+    var p = JSON.parse(atob(b)); return p && p.u != null && String(p.u) !== '' ? String(p.u) : '';
+  } catch (e) { return ''; }
+}
+function clavesApp(){ var ks = []; try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(PFX) === 0) ks.push(k); } } catch (e) {} return ks; }
+/* borra las claves app_ale_v1:* que cumplen `cual` (sin argumento: todas) */
+function borraGuardado(cual){ clavesApp().forEach(function(k){ if (!cual || cual(k)) { try { localStorage.removeItem(k); } catch (e) {} } }); }
+function esViejaSinUsuario(k){ var r = k.slice(PFX.length).split(':'); return !(r.length >= 3 && /^@[0-9a-f]{8}$/.test(r[1])); }
+borraGuardado(esViejaSinUsuario);   // una vez por carga: lo que dejaron las versiones sin usuario se borra, nunca se lee
 var PRES_VER = '1';                          // la versión de la presentación de LUZ: subirla hace brillar la estrella otra vez
 var PRES_KEY = 'app_ale_luz_presentacion_v';
 var VIEJO_MIN = 30;
@@ -348,8 +370,8 @@ function dm(s){ s = String(s || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.sli
 function dow(s){ return new Date(String(s).slice(0, 10) + 'T00:00:00Z').getUTCDay(); }
 function fechaLarga(s){ return DOWL[dow(s)] + ' ' + String(s).slice(8, 10) + '-' + String(s).slice(5, 7); }
 function diaOperativoHoy(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() - 6 * 3600e3)); }
-function lee(k){ try { var o = JSON.parse(localStorage.getItem(G + k) || 'null'); return o && o.res && o.t ? o : null; } catch (e) { return null; } }
-function guarda(k, res){ try { localStorage.setItem(G + k, JSON.stringify({ res: res, t: Date.now() })); } catch (e) {} }
+function lee(k){ if (!G) return null; try { var o = JSON.parse(localStorage.getItem(G + k) || 'null'); return o && o.res && o.t ? o : null; } catch (e) { return null; } }
+function guarda(k, res){ if (!G) return; try { localStorage.setItem(G + k, JSON.stringify({ res: res, t: Date.now() })); } catch (e) {} }
 function tsDe(o){ return (o && o.res && num(o.res.leido_ts)) || (o && o.res && Date.parse(o.res.leido_ts)) || (o && o.t) || null; }
 
 function pedir(ruta, ms){
@@ -569,7 +591,17 @@ function sesionVencida(){
 }
 function sinAcceso(c){
   if (SIN_ACCESO || VENCIDA) return; SIN_ACCESO = true;
+  if (!/^(leva_spenta|http_404)$/.test(c)) olvidaGuardado();   // cura de privacidad: un 403 no deja nada guardado (una leva apagada no es un acceso negado)
   avisa(entraste() + ': ese acceso no incluye esta parte (' + c + ').', true);
+}
+/* cura de privacidad: borra TODO lo app_ale_v1:* del teléfono, deja de guardar, y quita de la pantalla lo que salió de lo guardado
+   (no lo que llegó por la red en esta sesión). La llaman el 403, el rol que no es socio y cada logout (Cerrar sesión, otro usuario, vencida). */
+function olvidaGuardado(){
+  borraGuardado(); G = null;
+  var hubo = false;
+  Object.keys(S).forEach(function(k){ if (S[k] && S[k].cache) { S[k] = null; hubo = true; } });
+  if (hubo) { pintaTestata(); pintaMetricas(); pintaGraficos(); }
+  frecuentes();
 }
 function sesionRota(c, deLuz){ if (esVencida(c)) sesionVencida(); else if (esSinAcceso(c, deLuz)) sinAcceso(c); }
 function leerTodo(){
@@ -894,10 +926,21 @@ function cierraPres(){ $('pres').classList.add('hidden'); try { localStorage.set
 $('presOk').addEventListener('click', cierraPres);
 $('pres').addEventListener('click', function(ev){ if (ev.target === $('pres')) cierraPres(); });
 $('salir').addEventListener('click', function(){ if (window.PinsitaAuth) PinsitaAuth.logout(); });
+/* cura de privacidad: TODO logout (Cerrar sesión, «Entrar con otro usuario», sesión vencida, el chip de pinsita_auth.js) pasa por aquí
+   y borra las claves app_ale_v1:* antes de borrar la sesión */
+if (window.PinsitaAuth && typeof PinsitaAuth.logout === 'function' && !PinsitaAuth.logout.__appAle) {
+  var logout0 = PinsitaAuth.logout;
+  PinsitaAuth.logout = function(){ olvidaGuardado(); return logout0.apply(PinsitaAuth, arguments); };
+  PinsitaAuth.logout.__appAle = true;
+}
 
-/* ════════ EL ARRANQUE: primero lo guardado (N1), luego el acceso, luego la red ════════ */
-['hoy', 'metas', 'mes', 'sem', 'proy'].forEach(function(k){ var o = lee(k); if (o) { o.red = ''; S[k] = o; } });
+/* ════════ EL ARRANQUE: primero el acceso, luego lo guardado DE ESE USUARIO (N1), luego la red ════════
+   Antes de la sesión confirmada no se pinta nada guardado: sin usuario no hay clave (G null). */
 estrella(); frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
+function pintaGuardado(){
+  ['hoy', 'metas', 'mes', 'sem', 'proy'].forEach(function(k){ if (S[k]) return; var o = lee(k); if (o) { o.red = ''; o.cache = true; S[k] = o; } });
+  frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
+}
 
 /* ════════ EL DIAGNÓSTICO (v0.1.2): estado · código · hora de cada fuente, y lo del teléfono. Nunca la firma ni datos personales ════════ */
 var MIC_PERM = 'no se sabe';
@@ -929,6 +972,7 @@ function arranca(ses){
   var rol = String(ses && ses.role || '').toUpperCase();
   $('quien').textContent = rol + ' · ' + LOC;
   if (CARGOS.indexOf(rol) < 0) {
+    olvidaGuardado();   // cura de privacidad: un rol que no es socio no hereda nada de lo guardado
     avisa(entraste() + ': esta app es sólo para los socios.', true);
     $('barra').classList.add('hidden'); var xs = $('barra').querySelectorAll('input,button'); for (var i = 0; i < xs.length; i++) xs[i].disabled = true;
     pintaDiag();
@@ -938,6 +982,14 @@ function arranca(ses){
   if (!PinsitaAuth.firma()) { sesionVencida(); return; }
   var mot = null; try { mot = sessionStorage.getItem(MOTIVO_KEY); sessionStorage.removeItem(MOTIVO_KEY); } catch (e) {}
   if (mot) $('aviso').classList.add('hidden');   // la sesión nueva vale: el aviso de la vencida se va
+  /* cura de privacidad: la sesión está confirmada; la clave nace del usuario firmado. Lo de OTRO usuario se borra; sin usuario, no se guarda nada */
+  var u = usuarioFirmado();
+  if (u) {
+    var mia = '@' + huella(u);
+    borraGuardado(function(k){ return k.slice(PFX.length).split(':')[1] !== mia; });
+    G = PFX + LOC + ':' + mia + ':';
+    pintaGuardado();
+  } else { G = null; borraGuardado(); }
   SESION = ses; ULTIMA = Date.now(); leerTodo();
   abreHola();   // v0.1.2 · la tarjeta de LUZ: sólo al abrir la app, con una sesión que sirve
 }
