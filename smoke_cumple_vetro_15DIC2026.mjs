@@ -163,6 +163,6 @@ ok('S modo JL: nessuna riga', mondoSN({ cumple: '1', pet: [CUMPLE()], jl: true }
   const mh = fS('snMarcheHtml'), iJ = mh.indexOf('return snJlPedidosHtml(x)'), iC = mh.indexOf('h += snCumpleRigaHtml(x)');
   ok('S la riga sta nel conto del garzón, dopo l\'uscita del modo JL', iJ > 0 && iC > iJ, [iJ, iC]);
 }
-ok('V sala_nueva v0.15.98.129', /<meta name="ver" content="sala_nueva v0\.15\.98\.129 /.test(SNH));
+ok('V sala_nueva v0.15.98.134', /<meta name="ver" content="sala_nueva v0\.15\.98\.134 /.test(SNH));   // [15-dic notte] ribasata sulla .133: la .129 di ac4dc6e è diventata la .134
 console.log(v + ' verdi · ' + r + ' rossi');
 process.exit(r ? 1 : 0);
