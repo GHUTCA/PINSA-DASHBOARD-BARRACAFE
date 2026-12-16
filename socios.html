@@ -13,7 +13,9 @@
                    dias = boletas emitidas por día operativo 06-06; la página usa sólo los días < hoy.
                    Una llamada por mes. meta/normal null ⇒ la página lo dice, no inventa.
        Errores: 401 firma_* · 403 cargo_no_autorizado / local_fuera_de_alcance · 404 leva_spenta · 502 pg_no_responde.
-     Un día que falta se DICE que falta, nunca cero. ?demo=1 = números reales del 04-nov, fijos. -->
+     Un día que falta se DICE que falta, nunca cero. ?demo=1 = números reales del 04-nov, fijos.
+     v1.4.1 (16-dic-2026, #123): «Metas del día» mide el COBRADO (boletas, sin propina) de hoy (soci_hoy.venta) y de ayer (soci_comparativa.cobrado),
+       contra OBJ 2 (piso) y OBJ 3 (nivel) ÷ META_COBRADO_DIV; OBJ 1 sale. Bloque común idéntico al de app_ale.html. «Diciembre · meta» no cambia (soci_meta). -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -101,7 +103,7 @@ footer{font-size:12px;color:var(--mute);margin:8px 0 24px}
 <div id="aviso" class="note hidden"></div>
 <div id="app"><div class="card"><div class="mute">Cargando…</div></div></div>
 <footer>Cobrado = pagos con boleta, sin propina · Por cobrar = consumo de las mesas abiertas, menos cortesías y pagos parciales · Consumo = pedidos del día · Mes = boletas emitidas · Día de 06:00 a 06:00 · Sólo lectura.
-  <br><span id="ver">socios v1.4.0 · 14-dic-2026</span> · <span id="edad"></span></footer>
+  <br><span id="ver">socios v1.4.1 · 16-dic-2026</span> · <span id="edad"></span></footer>
 </div>
 <script src="shared/pinsita_auth.js"></script>
 <script>
@@ -429,6 +431,7 @@ function deHoy(o){ return !!(o && o.ok && String(o.dia||'').slice(0,10)===diaOpe
 function hoyGuardado(loc){ try{ var o=JSON.parse(localStorage.getItem(HOY_KEY+loc)||'null'); return deHoy(o) ? o : null; }catch(e){ return null; } }
 function hoyGuarda(loc,res){ try{ localStorage.setItem(HOY_KEY+loc, JSON.stringify(res)); }catch(e){} }
 function pintaHoy(box,res,viejo,q){
+  MET.hoy=res; pintaMetas();   // v1.4.1 · el cobrado de hoy de la tarjeta «Metas del día» es esta misma lectura
   var p=panelHoy(res,viejo); box.innerHTML = typeof p==='string'? p : p.html;
   if(p.G) enganchaGrafico(p.G);
   if(p.GM) enganchaMesas(p.GM);
@@ -459,27 +462,57 @@ function cargarHoy(q, actual){
 var DEMO_METAS = { ok:true, local:'BKS', dia:'2026-12-13', righe:{ local:'BKS', dia:'2026-12-13', dias:[
   {k:'hoy', dia:'2026-12-13', venta:3456760, obj1:5710000, obj2:7330000},
   {k:'ayer',dia:'2026-12-12', venta:6777480, obj1:11620000, obj2:14100000}] } };
+/* ═══ BLOQUE COMÚN «METAS EN COBRADO» · INICIO · copia IDÉNTICA en app_ale.html y en socios.html (programa #123, 16-dic-2026): quien cambia uno cambia el otro ═══
+   Alberto 16-dic 10:41: «el OBJ va sobre las boletas, no sobre los pedidos; pasamos al 2 y al 3, el 1 queda atrás». Vertice 16-dic «una meta sola»
+   (Alberto 15-dic 20:30): OBJ es VENTA BRUTA y el cobrado no ⇒ la meta pasa al cobrado como la de los garzones, ÷ la MISMA constante del bordo:
+   pinsita-borde src/objetivo_presupuesto.js r.171, export META_COBRADO_DIV = 1.0575, sin el alza. Si cambia allá, cambia aquí (en los dos archivos).
+   OBJ 2 = piso, OBJ 3 = nivel; OBJ 1 no se muestra. Sin OBJ 3 no se inventa un nivel: piso solo, y el texto lo dice. */
+var META_COBRADO_DIV = 1.0575;
+function metaEnCobrado(objVb){ var n = (objVb == null || objVb === '') ? NaN : +objVb; return isFinite(n) && n > 0 ? n / META_COBRADO_DIV : null; }
+function metasSubtitulo(con3){ return 'Cobrado (boletas, sin propina) contra OBJ 2 (piso)' + (con3 ? ' y OBJ 3 (nivel), en cobrado' : ', en cobrado · OBJ 3 (nivel) todavía no está cargado en el sistema'); }
+var METAS_SIN_OBJ3_DIA = 'sin OBJ 3 para este día';
+/* el cobrado de un día desde /socios/resumen?dia=<d> (pinsita.soci_comparativa): la fila k 'hoy' cuyo dia es d, campo cobrado (Σ pagos_vigentes.monto, boletas sin propina) */
+function cobradoDeResumen(res, d){
+  var rs = res && Array.isArray(res.righe) ? res.righe : [];
+  for (var i = 0; i < rs.length; i++) { var r = rs[i]; if (r && r.k === 'hoy' && String(r.dia || '').slice(0, 10) === d) { var n = (r.cobrado == null || r.cobrado === '') ? NaN : +r.cobrado; return isFinite(n) ? n : null; } }
+  return null;
+}
+/* ═══ BLOQUE COMÚN «METAS EN COBRADO» · FIN ═══ */
+// v1.4.1 (16-dic · #123, Alberto 10:41 + vertice «una meta sola»): la tarjeta mide el COBRADO (boletas, sin propina), no el consumo.
+// Hoy = soci_hoy.venta (lo que ya lee cargarHoy, la cifra «Cobrado» del panel de arriba) · Ayer = soci_comparativa.cobrado (la misma lectura
+// /socios/resumen?dia=<ayer> de la tarjeta «Ayer · Cobrado (boletas)»). Metas: bloque común de arriba (OBJ 2 piso, OBJ 3 nivel, ÷ META_COBRADO_DIV).
+// La tarjeta se vuelve a pintar cuando llega cualquiera de las tres lecturas (metas, hoy, ayer): ninguna espera a las otras.
+var MET = { metas:null, hoy:null, ayer:null, dia:'' };
 function tarjetaMetas(res, hoy){
   var o=(res&&res.righe)||{}, ds=Array.isArray(o.dias)? o.dias : null;
   if(!ds) return '';
-  var filas=ds.filter(function(d){ return num(d.obj1)!=null && num(d.obj2)!=null && num(d.venta)!=null; });
-  if(!filas.length) return '';
-  function pc(a,b){ return b>0? Math.round(a/b*100) : null; }
-  var h='<div class="card"><h2>Metas del día</h2><div class="mute">Consumo (pedidos, con IVA, sin propina) contra OBJ 1 (piso) y OBJ 2 (nivel de octubre)</div>';
+  var filas=ds.filter(function(d){ return d && (d.k==='hoy'||d.k==='ayer') && metaEnCobrado(d.obj2)!=null; });
+  if(!filas.length) return '<div class="card"><h2>Metas del día</h2><div class="mute">Llegó sin el piso (OBJ 2) para hoy ni para ayer: no muestro metas a medias.</div></div>';
+  var con3=filas.some(function(d){ return metaEnCobrado(d.obj3)!=null; }), ayer=addDias(hoy,-1);
+  var hr=MET.hoy && String(MET.hoy.dia||'').slice(0,10)===hoy ? (MET.hoy.righe||[])[0] : null;
+  var h='<div class="card"><h2>Metas del día</h2><div class="mute">'+esc(metasSubtitulo(con3))+'</div>';
   filas.forEach(function(d){
-    var v=num(d.venta), o1=num(d.obj1), o2=num(d.obj2), top=Math.max(o2,o1,v)||1, esHoy=d.k==='hoy';
-    var p1=pc(v,o1), p2=pc(v,o2);
-    h+='<div class="mdia"><div class="t"><span>'+(esHoy?'Hoy, hasta ahora':'Ayer')+' · '+esc(fechaLarga(String(d.dia).slice(0,10)))+'</span><b>'+peso(v)+'</b></div>'
-      +'<div class="mbar"><i class="'+(v>=o2?'ok':'')+'" style="width:'+Math.min(100,v/top*100)+'%"></i><u style="left:'+(o1/top*100)+'%"></u></div>'
-      +'<div class="mute"><span class="'+(v>=o1?'up':'down')+'">'+p1+'% de OBJ 1</span> ('+peso(o1)+') · <span class="'+(v>=o2?'up':'down')+'">'+p2+'% de OBJ 2</span> ('+peso(o2)+')</div></div>';
+    var dd=String(d.dia).slice(0,10), esHoy=d.k==='hoy';
+    var v= esHoy ? (dd===hoy && hr ? num(hr.venta) : null) : (dd===ayer ? cobradoDeResumen(MET.ayer, ayer) : null);
+    if(v!=null && !isFinite(v)) v=null;
+    var p2=metaEnCobrado(d.obj2), p3=metaEnCobrado(d.obj3);
+    var tit='<div class="t"><span>'+(esHoy?'Hoy, hasta ahora':'Ayer')+' · '+esc(fechaLarga(dd))+'</span><b>'+(v==null?'—':peso(v))+'</b></div>';
+    if(v==null){ h+='<div class="mdia">'+tit+'<div class="mute">Cobrado: sin dato todavía · piso OBJ 2 '+peso(p2)+(p3!=null?' · nivel OBJ 3 '+peso(p3):'')+'</div></div>'; return; }
+    var top=Math.max(p2,p3||0,v)||1;
+    var t3= p3!=null ? ' · <span class="'+(v>=p3?'up':'down')+'">'+Math.round(v/p3*100)+'% del nivel</span> (OBJ 3 · '+peso(p3)+')' : (con3?' · '+esc(METAS_SIN_OBJ3_DIA):'');
+    h+='<div class="mdia">'+tit
+      +'<div class="mbar"><i class="'+(v>=(p3!=null?p3:p2)?'ok':'')+'" style="width:'+Math.min(100,v/top*100)+'%"></i><u style="left:'+(p2/top*100)+'%"></u></div>'
+      +'<div class="mute"><span class="'+(v>=p2?'up':'down')+'">'+Math.round(v/p2*100)+'% del piso</span> (OBJ 2 · '+peso(p2)+')'+t3+'</div></div>';
   });
   return h+'</div>';
 }
+function pintaMetas(){ var box=document.getElementById('metasBox'); if(box && MET.metas) box.innerHTML=tarjetaMetas(MET.metas, MET.dia); }
 function cargarMetas(q, hoy){
   var box=document.getElementById('metasBox'); if(!box) return;
+  MET.dia=hoy;
   (DEMO ? Promise.resolve(DEMO_METAS) : pedir('/socios/metas'+q+'&dia='+hoy)).then(function(res){
-    box.innerHTML = tarjetaMetas(res, hoy);
-  }).catch(function(){ box.innerHTML=''; });
+    MET.metas=res; pintaMetas();
+  }).catch(function(){ MET.metas=null; box.innerHTML=''; });
 }
 
 function mensajeError(e){
@@ -505,7 +538,9 @@ function pintar(ses){
   var sombra = DEMO ? Promise.resolve(DEMO_SOMBRA)
     : Promise.all(mesesSombra.map(function(mm){ return pedir('/socios/mes'+q+'&mes='+mm).then(function(r){ return leerMes(r, hoy).dias; }).catch(function(){ return []; }); }))
         .then(function(ls){ var o={}; ls.forEach(function(l){ l.forEach(function(d){ o[d.dia]=d.total; }); }); return o; });
-  var pr = Promise.all([ DEMO ? DEMO_RES : pedir('/socios/resumen'+q+'&dia='+ayer),
+  var resAyer = DEMO ? DEMO_RES : pedir('/socios/resumen'+q+'&dia='+ayer);
+  Promise.resolve(resAyer).then(function(x){ MET.ayer=x; pintaMetas(); }, function(){});   // v1.4.1 · el cobrado de ayer de «Metas del día», sin esperar al mes
+  var pr = Promise.all([ resAyer,
                          (DEMO ? Promise.resolve(DEMO_MES) : pedir('/socios/mes'+q+'&mes='+hoy.slice(0,7)))
                            .then(function(r){ return leerMes(r, hoy); }),
                          sombra ])
