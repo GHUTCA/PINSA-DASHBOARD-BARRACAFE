@@ -64,7 +64,10 @@
        y el rango desde la historia del cobrado) y objetivo = la meta de los garzones en cobrado (OBJ × alza ÷ 1,0575 × día especial: hoy en BKS el mismo piso
        4.368.794). Se acepta SOLO una tendencia con medida 'cobrado': una en consumo (bordo viejo, o lo guardado antes) no se pinta, y la testata queda la
        de v0.1.3.2 (cobrado contra el piso) con «Tendencia: se está calculando la nueva fórmula». Bajo las barras dice «cobrado». socios.html no muestra la
-       tendencia: no cambia. -->
+       tendencia: no cambia.
+     v0.1.3.4 (16-dic, #123, vertice 17:19): DÍAS ESPECIALES. El piso y el nivel del día en cobrado (testata sin tendencia y «Metas del día») = metaEnCobrado
+       × el multiplicador del día (24, 25, 31-12) que el bordo usa para los garzones, leído de res.especiales de /socios/metas (bloque común, multEspecial /
+       metaDiaEnCobrado). Sin la clave (bordo anterior a la .48) el multiplicador es 1 y nada cambia; con rifiutati no hay piso, como en el bordo. -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -322,7 +325,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   <section class="pane" id="p-gra"><div id="gra"></div></section>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.3.3 · 16-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.3.4 · 16-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -507,6 +510,29 @@ function cobradoDeResumen(res, d){
   for (var i = 0; i < rs.length; i++) { var r = rs[i]; if (r && r.k === 'hoy' && String(r.dia || '').slice(0, 10) === d) { var n = (r.cobrado == null || r.cobrado === '') ? NaN : +r.cobrado; return isFinite(n) ? n : null; } }
   return null;
 }
+/* v0.1.3.4 / v1.4.3 · 16-dic (#123, vertice 17:19) · DÍAS ESPECIALES (24, 25, 31-12): la meta del día lleva el MISMO multiplicador que usa el bordo para
+   los garzones (PRESUPUESTO_DIAS_ESPECIALES, diasEspecialesLeggi; metaDiaDaObj1 multiplica el día entero). El bordo lo manda en /socios/metas como
+   res.especiales = { dias: {AAAA-MM-GG: mult}, rifiutati: [...] }. `am` (reparto por turno) no viaja: aquí se mira el día entero.
+   · sin res.especiales o con otra forma (bordo anterior a la .48, o respuesta guardada) ⇒ 1: hoy no cambia nada;
+   · rifiutati no vacío ⇒ null: SIN meta, como el bordo, que con un valor ilegible detiene la meta de los garzones;
+   · dias[dia] número finito ≥ 0 ⇒ ese; cualquier otra cosa ⇒ 1.
+   Mult 0 es un valor verdadero: da meta 0, y la meta 0 sigue la regla de metaEnCobrado para n ≤ 0 ⇒ null (no se muestra piso de 0). */
+function multEspecial(res, dia){
+  var e = res && res.especiales;
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return 1;
+  if (Array.isArray(e.rifiutati) && e.rifiutati.length) return null;
+  var ds = e.dias; if (!ds || typeof ds !== 'object' || Array.isArray(ds)) return 1;
+  var k = String(dia == null ? '' : dia).slice(0, 10);
+  if (!Object.prototype.hasOwnProperty.call(ds, k)) return 1;
+  var m = ds[k]; if (m == null || m === '' || typeof m === 'boolean') return 1;
+  m = +m; return isFinite(m) && m >= 0 ? m : 1;
+}
+/* la meta de UN día en cobrado: metaEnCobrado(obj) × multEspecial del día de esa fila. Es la cifra que muestran la testata y «Metas del día». */
+function metaDiaEnCobrado(res, dia, objVb){
+  var m = multEspecial(res, dia); if (m == null) return null;
+  var p = metaEnCobrado(objVb); if (p == null) return null;
+  var x = p * m; return isFinite(x) && x > 0 ? x : null;
+}
 /* ═══ BLOQUE COMÚN «METAS EN COBRADO» · FIN ═══ */
 function diaAntes(s){ var d = new Date(String(s).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
 function ayerOk(o){ return !!(o && o.res && String(o.res.dia || '').slice(0, 10) === diaAntes(diaOperativoHoy())); }
@@ -514,11 +540,12 @@ function cobradoAyer(){
   var o = S.ayer; return ayerOk(o) ? cobradoDeResumen(o.res, diaAntes(diaOperativoHoy())) : null;   // bloque común
 }
 /* v0.1.3.2 · el piso de HOY en cobrado para la testata: la fila k 'hoy' de /socios/metas (del día operativo de hoy), OBJ 2 ÷ META_COBRADO_DIV con
-   metaEnCobrado del bloque común. Ninguna segunda definición: es la misma cifra que la tarjeta «Metas del día». null si no está. */
+   metaEnCobrado del bloque común. Ninguna segunda definición: es la misma cifra que la tarjeta «Metas del día». null si no está.
+   v0.1.3.4 · × el multiplicador del día especial (metaDiaEnCobrado del bloque común, con res.especiales de la misma respuesta). */
 function pisoHoyCobrado(){
   var o = S.metas; if (!o || !hoyOk(o) || !o.res.righe || !Array.isArray(o.res.righe.dias)) return null;
   var hoy = diaOperativoHoy(), ds = o.res.righe.dias;
-  for (var i = 0; i < ds.length; i++) { var d = ds[i]; if (d && d.k === 'hoy' && String(d.dia || '').slice(0, 10) === hoy) return metaEnCobrado(d.obj2); }
+  for (var i = 0; i < ds.length; i++) { var d = ds[i]; if (d && d.k === 'hoy' && String(d.dia || '').slice(0, 10) === hoy) return metaDiaEnCobrado(o.res, d.dia, d.obj2); }
   return null;
 }
 function mesOk(o){ return !!(o && o.res && String(o.res.mes || '').slice(0, 7) === diaOperativoHoy().slice(0, 7)); }
@@ -785,14 +812,15 @@ function pintaMetricas(){
      Sin obj3 en la respuesta (las filas OBJ3 aún no están, o soci_meta_dia todavía no las manda) NO se inventa un nivel: piso solo y se dice. */
   if (o) {
     var hoyD = diaOperativoHoy(), hF = filaHoy();
-    var filas = o.filter(function(d){ return d && (d.k === 'hoy' || d.k === 'ayer') && metaEnCobrado(d.obj2) != null; });
+    var rM = S.metas.res;   // v0.1.3.4 · metaDiaEnCobrado: la meta × el multiplicador del día especial de cada fila (bloque común)
+    var filas = o.filter(function(d){ return d && (d.k === 'hoy' || d.k === 'ayer') && metaDiaEnCobrado(rM, d.dia, d.obj2) != null; });
     if (filas.length) {
-      var con3 = filas.some(function(d){ return metaEnCobrado(d.obj3) != null; });
+      var con3 = filas.some(function(d){ return metaDiaEnCobrado(rM, d.dia, d.obj3) != null; });
       out += '<div class="card"><h3>Metas del día</h3><div class="mute">' + esc(metasSubtitulo(con3)) + ' · ' + esc(sello(S.metas, 'metas')) + '</div>';
       filas.forEach(function(d){
         var dd = String(d.dia).slice(0, 10), esHoy = d.k === 'hoy';
         var vv = esHoy ? (hF && dd === hoyD ? num(hF.venta) : null) : (dd === diaAntes(hoyD) ? cobradoAyer() : null);
-        var p2 = metaEnCobrado(d.obj2), p3 = metaEnCobrado(d.obj3);   // bloque común: metas pasadas al cobrado (÷ META_COBRADO_DIV)
+        var p2 = metaDiaEnCobrado(rM, d.dia, d.obj2), p3 = metaDiaEnCobrado(rM, d.dia, d.obj3);   // bloque común: metas pasadas al cobrado (÷ META_COBRADO_DIV) × día especial
         var tit = '<div class="t"><span>' + (esHoy ? 'Hoy, hasta ahora' : 'Ayer') + ' · ' + esc(fechaLarga(dd)) + '</span><b>' + (vv == null ? '—' : peso(vv)) + '</b></div>';
         var txt3 = p3 != null ? ' · <span class="' + (vv != null && vv >= p3 ? 'up' : 'down') + '">' + (vv == null ? 'OBJ 3' : Math.round(vv / p3 * 100) + '% del nivel') + '</span> (OBJ 3 · ' + peso(p3) + ')'
           : (con3 ? ' · ' + esc(METAS_SIN_OBJ3_DIA) : '');
