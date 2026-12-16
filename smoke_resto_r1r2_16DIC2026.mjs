@@ -37,7 +37,8 @@ const mondoSN = ({ leva, local = 'BKS', src = 'nuovo' }) => {
 // ⚠️ Le altre righe NON sono quelle vere della 74 (la pagina non le elenca): sono righe di prova con lo stesso consumo e lo stesso resto.
 const riga = (q, n, pu) => ({ n: (q > 1 ? q + '× ' : '') + n, p: q * pu, _n: n, _q: q, _pu: pu });
 const LIN74 = () => [riga(2, 'Pinsa Margherita', 12990), riga(1, 'Pinsa Diavola', 14990), riga(2, 'Limonada', 3990), riga(1, 'Tiramisú', 3830), riga(2, 'Jugo Mango', 5490)];
-const mesa74 = (pagato = 41780 + 5500 + 5500, lin = LIN74()) => ({ m: '74', libre: 0, tot: lin.reduce((a, l) => a + l.p, 0), pagadoSrv: pagato, lin: lin, contoId: 'C74' });
+// [seconda passata · O1] parcialSrv = mesas_pagadas[m].parcial_seduta (il campo del bordo R3, letto da vvAplica): di default = i parziali della 74
+const mesa74 = (pagato = 41780 + 5500 + 5500, lin = LIN74(), parcial = pagato) => Object.assign({ m: '74', libre: 0, tot: lin.reduce((a, l) => a + l.p, 0), pagadoSrv: pagato, lin: lin, contoId: 'C74' }, parcial > 0 ? { parcialSrv: parcial } : {});
 ok('le righe di prova della 74 sommano 63.760', LIN74().reduce((a, l) => a + l.p, 0) === 63760);
 
 // L · la leva: letta come levaLocali del bordo (snPmLeva)
@@ -62,6 +63,24 @@ ok('L CANDELARIA: il nome così com\'è (come il bordo), non CDL', mondoSN({ lev
   const x1 = mesa74(41780); w.MESAS([x1]); w.snRestoAplica();
   const t1 = w.snRfTesto(x1);
   ok('M dopo la sola prima parte: resto 21.980, i prodotti (se ci sono) sommano esattamente il resto', t1.resto === 21980 && (t1.prod === '' || t1.aprox === true), t1);
+}
+// D · seconda passata: O1 (parcial_seduta, fallire chiusi) e il descuento del cobro
+{
+  const w = mondoSN({ leva: '1' }), w0 = mondoSN({ leva: '1', src: 'vecchio' });
+  const dto = () => ({ m: '20', libre: 0, tot: 50000, pagadoSrv: 45000, lin: [riga(1, 'Tabla', 50000)], contoId: 'C20' });   // consumo 50.000, −10%, pago TOTALE 45.000, ancora nella vista
+  const x = dto(), x0 = dto(); w.MESAS([x]); w.snRestoAplica(); w0.MESAS([x0]); w0.snRestoAplica();
+  ok('D 🩸 descuento totale senza parcial_seduta: niente fascia', w.snRfFasciaHtml(x) === '' && w.snRfFasciaHtml(x, 4500) === '', w.snRfFasciaHtml(x));
+  ok('D 🩸 descuento totale: niente «½ pagada», la tessera della .135', w.snConsMesa(x) === w0.snConsMesa(x0) && !/pagada/.test(w.snConsMesa(x)), [w.snConsMesa(x), w0.snConsMesa(x0)]);
+  const y = mesa74(52780, LIN74(), 0); w.MESAS([y]); w.snRestoAplica();
+  ok('D 🩸 la 74 senza parcial_seduta (il bordo di oggi): niente fascia e niente segno, anche a leva accesa', w.snRfFasciaHtml(y) === '' && !/pagada/.test(w.snConsMesa(y)) && w.snRfTesto(y) === null);
+  const z = mesa74(52780, LIN74(), 52780); w.MESAS([z]); w.snRestoAplica();
+  ok('D 🩸 la 74 con parcial_seduta 52.780: la fascia «Faltan $10.980: 2× Jugo Mango» e il segno', testo(w.snRfFasciaHtml(z)).indexOf('Faltan $10.980: 2× Jugo Mango') === 0 && testo(w.snConsMesa(z)) === '½ pagada · falta $10.980', testo(w.snRfFasciaHtml(z)));
+  ok('D vvAplica legge SOLO parcial_seduta, a leva accesa, e non lo ricava da pagado_seduta', /if \(typeof snRfOn === 'function' && snRfOn\(\)\) orden\.forEach\(function \(k\) \{ var x = mapa\[k\], ps = Math\.round\(parseFloat\(\(_mp\[k\] \|\| \{\}\)\.parcial_seduta\) \|\| 0\); if \(ps > 0 && !x\.libre\) x\.parcialSrv = ps; \}\);/.test(fS('vvAplica')) && /R3/.test(fS('vvAplica')));
+  // ⚪ «Faltan» = «Queda»: nel cobro c1Centro passa cons(saldoPieno())
+  const hq = testo(w.snRfFasciaHtml(z, Math.round(10980 * 0.9)));
+  ok('D con un descuento scelto nel cobro «Faltan» è l\'importo di «Queda» ($9.882), e dice il resto senza descuento', hq.indexOf('Faltan $9.882: 2× Jugo Mango') === 0 && /Con el descuento · sin descuento \$10\.980 · Ya pagaron \$52\.780/.test(hq), hq);
+  ok('D senza descuento (cobra = resto) la riga piccola non cambia', !/descuento/.test(testo(w.snRfFasciaHtml(z, 10980))));
+  ok('D in c1Centro la fascia riceve cons(saldoPieno()), la stessa espressione di «Queda»', /snRfFasciaHtml\(x,cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro')) && /<span>Queda<\/span><b>'\+P\(cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro')));
 }
 // E · esatti: questo telefono ha cobrato con «Lo mío» tutte le righe tranne i jugos
 {
@@ -121,10 +140,10 @@ ok('L CANDELARIA: il nome così com\'è (come il bordo), non CDL', mondoSN({ lev
   }
   // le funzioni toccate, tolte le righe nuove, sono quelle della .135 (la fascia a leva spenta vale '')
   const togli = (s) => s.split('\n').filter((l) => !/snRf|SN\.restoFijo/.test(l)).join('\n');
-  for (const n of ['c1Centro', 'snMarcheHtml', 'snCobroEnvia', 'snLeggiSalud', 'snConsMesa'])
+  for (const n of ['c1Centro', 'snMarcheHtml', 'snCobroEnvia', 'snLeggiSalud', 'snConsMesa', 'vvAplica'])
     ok('O ' + n + ' senza le righe nuove = la .135', togli(fS(n)) === fS0(n), n);
   ok('O la riga di SN.proponerMover non è toccata', fS('snLeggiSalud').indexOf(fS0('snLeggiSalud').split('\n').filter((l) => /SN\.proponerMover =/.test(l))[0]) >= 0);
-  ok('O in c1Centro la fascia sta sopra il conto, dopo la llamada', /_llC\+\n\s*\(\(typeof snRfFasciaHtml==='function'\)\?snRfFasciaHtml\(x\):''\)\+/.test(fS('c1Centro')));
+  ok('O in c1Centro la fascia sta sopra il conto, dopo la llamada, e a leva spenta non valuta niente', /_llC\+\n\s*\(\(typeof snRfOn==='function'&&snRfOn\(\)\)\?snRfFasciaHtml\(x,cons\(saldoPieno\(\)\)\):''\)\+/.test(fS('c1Centro')));
   ok('O in snMarcheHtml la fascia sta dopo il cumpleaños, fuori dal modo JL', fS('snMarcheHtml').indexOf('h += snRfFasciaHtml(x)') > fS('snMarcheHtml').indexOf('h += snCumpleRigaHtml(x)') && fS('snMarcheHtml').indexOf('return snJlPedidosHtml(x)') < fS('snMarcheHtml').indexOf('h += snRfFasciaHtml(x)'));
   ok('O in snCobroEnvia il ricordo sta prima che la scelta si azzeri, solo se non è un dedup', /if \(!_dupP && typeof snRfRicorda === 'function'\) snRfRicorda\(m, _xm, _s1\);[^\n]*\n\s*if \(_s1\) _s1\.sel = \[\];/.test(fS('snCobroEnvia')));
   ok('O nessuna scrittura nuova: le funzioni snRf* non chiamano la rete', !/fetch|snPost|XMLHttp/.test(FN_SN.filter((n) => /^snRf/.test(n)).map(fS).join('\n')));
@@ -133,14 +152,14 @@ ok('V sala_nueva v0.15.98.136 nel meta, «prima: .135»', /<meta name="ver" cont
 ok('V il ripiego di SN_VER dice .136', /return 'sala_nueva v0\.15\.98\.136'; \}\)\(\);/.test(SNH));
 
 // ── R2 · il JL ───────────────────────────────────────────────────────────────────────────────────────
-const FN_JL = ['jlLevaLocali', 'slOn', 'slRighe', 'slHtml', 'slGiro'];
+const FN_JL = ['salFlag', 'salLocale', 'slOn', 'slRighe', 'slHtml', 'slGiro'];
 const mondoJL = ({ salud, risposta = null, demo = false, local = 'BKS', vista = {} }) => {
   const chiamate = [], pinte = [];
   const corpo = ['var DEMO = ' + demo + ', SAL = ' + JSON.stringify(salud || {}) + ', CFG = { BORDE: "https://b", LOCAL: ' + JSON.stringify(local) + ', T: "tok" }, LOC_PG = { BKS: "BKS", RIESCO: "RSC", CANDELARIA: "CDL" };',
     'var VISTA = ' + JSON.stringify(Object.assign({ tab: 0, aperta: null, plz: null, sol: false }, vista)) + ', PET = { aperta: null };',
     'function esc(x){return String(x==null?"":x).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c];})} function pesos(n){return "$"+Math.round(Number(n)||0).toLocaleString("es-CL")}',
     'function jlPinta(f){ PINTE.push(f||false); }',
-    vJ('SL_ROJO_MIN'), vJ('SL'), ...FN_JL.map(fJ),
+    vJ('SL_ROJO_MIN'), vJ('SL'), vJ('SL_EDAD_MAX_S'), ...FN_JL.map(fJ),
     'return { SL: SL, ' + FN_JL.map((n) => n + ': ' + n).join(', ') + ' };'];
   const fetch = async (url, o) => { chiamate.push({ url, o }); if (risposta instanceof Error) throw risposta; return { json: async () => risposta }; };
   const M = new Function('fetch', 'PINTE', 'setTimeout', 'clearTimeout', 'AbortController', corpo.join('\n'))(fetch, pinte, () => 0, () => {}, class { constructor() { this.signal = {}; } abort() {} });
@@ -188,6 +207,19 @@ for (const val of ['1', 'TRUE', 'BKS', 'RSC,BKS']) {
   ok('J1 nessuna mesa a saldo: nessuna sezione', w3.M.slHtml() === '');
   const w4 = mondoJL({ salud: { saldo_lista_jl_on: '1' }, risposta: SALDI(), vista: { aperta: { g: 0, m: '74' } } }); await w4.M.slGiro();
   ok('J1 con una mesa aperta la lettura non ridisegna sotto le dita', w4.pinte.length === 0, w4.pinte);
+}
+// JR · seconda passata: RIESCO confronta con «RSC» (salLocale, come le altre leve del jl); O3 foto_edad_s
+{
+  for (const [val, atteso] of [['RSC', true], ['BKS,RSC', true], ['RIESCO', false], ['BKS', false]]) {
+    const w = mondoJL({ salud: { saldo_lista_jl_on: val }, local: 'RIESCO', risposta: SALDI() }); await w.M.slGiro();
+    ok('JR a RIESCO "' + val + '" ⇒ ' + atteso + (atteso ? ', e legge /saldi/RSC' : ''), w.M.slOn() === atteso && (atteso ? w.chiamate.length === 1 && w.chiamate[0].url === 'https://b/saldi/RSC' : w.chiamate.length === 0), w.chiamate);
+  }
+  ok('JR slOn usa salLocale, come cumple_on', /function slOn\(\) \{ return !DEMO && salLocale\('saldo_lista_jl_on'\); \}/.test(JL));
+  for (const [edad, atteso] of [[125, 'Datos de hace 2 min.'], [61, 'Datos de hace 1 min.'], [60, null], [30, null], [null, null]]) {
+    const w = mondoJL({ salud: { saldo_lista_jl_on: '1' }, risposta: Object.assign(SALDI(), { foto_edad_s: edad }) }); await w.M.slGiro();
+    const tt = testo(w.M.slHtml());
+    ok('JR foto_edad_s ' + edad + ' ⇒ ' + (atteso || 'niente'), atteso ? tt.indexOf(atteso) > 0 : !/Datos de hace/.test(tt), tt.slice(-160));
+  }
 }
 // J2 · la lettura che non va
 {

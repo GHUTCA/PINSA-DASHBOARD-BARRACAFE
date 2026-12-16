@@ -2452,16 +2452,18 @@ async function jlSpResto(m) {   // [v0.6.44] GET /saldi (token di lettura, come 
    La mesa 74 è rimasta 6 ore con 10.980 da pagare dopo tre parti, e nessuno l'ha vista. `/saldi` del bordo le calcola già (`mesasASaldo`: solo pagos
    parziali nella seduta viva e consumo > pagato; mesa, resto, ts_ultimo_pago, meseros), ma nessuno la leggeva con un tempo. Qui: una sezione in Servicio,
    mesa · garzón · resto · minuti dall'ultimo pago, in rosso oltre SL_ROJO_MIN, la più ferma in alto.
-   · leva `saldo_lista_jl_on` (/salud, `flags`), letta con jlLevaLocali = `levaLocali` del bordo (la stessa regola di snPmLeva della sala: "1"/"TRUE",
-     elenco separato da virgole, il locale così com'è). Spenta = nessuna lettura, nessuna sezione: il jl v0.6.100;
+   · leva `saldo_lista_jl_on` (/salud, `flags`), letta con salLocale come le altre leve del jl ("1"/"TRUE",
+     elenco separato da virgole; il locale col nome di LOC_PG: BKS · RSC · CDL). Spenta = nessuna lettura, nessuna sezione: il jl v0.6.100;
    · la lettura è quella che il jl fa già per il cierre sin pago e per l'apertura (GET /saldi/<local> col token di lettura), qui ogni JL_POLL_MS a
      pagina visibile, come la porta. Sul bordo .37 /saldi non ha una leva sua: risponde se LETTURE_FIRMATE_ON è "" (così nel wrangler.toml) o "warn";
      con un elenco di locali o "1" vorrebbe una persona, e qui la sezione direbbe «No pude leer»;
    · i minuti si contano sull'ora del bordo (`ts` della risposta) più il tempo passato su questo telefono: l'orologio del telefono non entra;
    · nessuna schermata aspetta: la sezione si disegna da ciò che è già letto; le mesas che il bordo non sa misurare (`ignote`) si contano, non si nascondono. */
 var SL_ROJO_MIN = 15;   // N del vertice 00:28: una mesa che paga a parti finisce in pochi minuti (la 74: tre parti in 2′41″); 15 minuti fermi = il cobro si è fermato
-var SL = { mesas: null, ignote: 0, srvTs: 0, locTs: 0, err: '', inVolo: false, firma: '' };
-function slOn() { return !DEMO && jlLevaLocali(SAL && SAL.saldo_lista_jl_on); }
+var SL = { mesas: null, ignote: 0, srvTs: 0, locTs: 0, edad: null, err: '', inVolo: false, firma: '' };
+var SL_EDAD_MAX_S = 60;   // [seconda passata · O3 del banco] oltre, la sezione dice «Datos de hace N min» (`foto_edad_s` di /saldi; null = letto da PG, fresco)
+/* [seconda passata · ⚪ del banco] con salLocale, come cumple_on e le altre leve del jl: il locale passa da LOC_PG (RIESCO ⇒ «RSC»), stessa regola di levaLocali per il resto */
+function slOn() { return !DEMO && salLocale('saldo_lista_jl_on'); }
 /* pura: le righe della sezione, ordinate per minuti fermi (i più alti in alto; senza ora del pago in fondo) */
 function slRighe(mesas, srvTs, locTs, now) {
   var adesso = (Number(srvTs) || now) + Math.max(0, now - (Number(locTs) || now));
@@ -2481,6 +2483,7 @@ function slHtml() {
     return '<div class="riga"><span><b>Mesa ' + esc(x.m) + '</b><small' + st + '>' + esc(x.gz || 'sin garzón') + (x.min != null ? ' · último pago hace ' + x.min + '′' : '') + '</small></span>' +
       '<span class="st"' + st + '>falta ' + pesos(x.resto) + '</span></div>'; }).join('') +
     (SL.ignote ? '<p style="font-size:12px;color:var(--ink2)">' + (SL.ignote === 1 ? 'Hay 1 mesa con pagos que no sé medir' : 'Hay ' + SL.ignote + ' mesas con pagos que no sé medir') + ': mírala en la sala.</p>' : '') +
+    (SL.edad != null && SL.edad > SL_EDAD_MAX_S ? '<p style="font-size:11px;color:var(--ink3)">Datos de hace ' + Math.max(1, Math.round(SL.edad / 60)) + ' min.</p>' : '') +
     (SL.err ? '<p style="font-size:11px;color:var(--ink3)">No pude leer de nuevo: es lo último que leí.</p>' : '') + '</div>';
 }
 async function slGiro() {
@@ -2488,7 +2491,7 @@ async function slGiro() {
   SL.inVolo = true; var c = new AbortController(), to = setTimeout(function () { c.abort(); }, 5000), j = null;
   try { var r = await fetch(CFG.BORDE + '/saldi/' + encodeURIComponent(LOC_PG[CFG.LOCAL] || CFG.LOCAL), { headers: { 'x-borde-token': CFG.T }, cache: 'no-store', signal: c.signal }); j = await r.json().catch(function () { return null; }); } catch (e) { j = null; }
   clearTimeout(to); SL.inVolo = false;
-  if (j && j.ok === true && Array.isArray(j.mesas)) { SL.mesas = j.mesas; SL.ignote = Array.isArray(j.ignote) ? j.ignote.length : 0; SL.srvTs = Number(j.ts) || Date.now(); SL.locTs = Date.now(); SL.err = ''; }
+  if (j && j.ok === true && Array.isArray(j.mesas)) { SL.mesas = j.mesas; SL.ignote = Array.isArray(j.ignote) ? j.ignote.length : 0; SL.srvTs = Number(j.ts) || Date.now(); SL.locTs = Date.now(); SL.edad = (j.foto_edad_s != null && isFinite(Number(j.foto_edad_s))) ? Number(j.foto_edad_s) : null; SL.err = ''; }
   else SL.err = (j && j.error) || 'sin_respuesta';
   var f = slHtml(); if (f === SL.firma) return; SL.firma = f;   // si ridisegna solo se la sezione cambia (un minuto in più, una mesa nuova, un errore)
   if (VISTA.tab === 0 && !VISTA.aperta && !PET.aperta && !VISTA.plz && !VISTA.sol) jlPinta();
