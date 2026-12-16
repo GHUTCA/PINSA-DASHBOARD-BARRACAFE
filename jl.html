@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.100</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.101</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.100'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.101'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -1443,6 +1443,7 @@ function servicio() {
   if (PET.msg) h += '<div class="vetro' + (/^✓/.test(PET.msg) ? '' : ' alerta') + '"><p>' + esc(PET.msg) + '</p></div>';
   h += qtHtml();   // [AUT-1464] l'avviso dei descuentos tolti dal garzón
   h += gaHtml();   // [#83] troppe ricerche di guías
+  h += slHtml();   // [16-dic · v0.6.101 · #125 R2] «Mesas con saldo hoy», da /saldi: solo a leva saldo_lista_jl_on
   if (M.sinDueno.length) h += '<div class="vetro alerta"><h4>QR sin garzón</h4>' + M.sinDueno.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>AUT QR' + (q.min != null ? ' · ' + q.min + '′' : '') + '</small></span><span class="st">' + (q.tot ? pesos(q.tot) : '—') + '</span></div>'; }).join('') + '</div>';
   if (M.espSin && M.espSin.length) h += '<div class="vetro alerta"><h4>Sin garzón</h4>' + M.espSin.map(function (q) { return '<div class="riga"><span><b>Mesa ' + esc(q.m) + '</b><small>' + esc(JL_ESP_TXT[q.pr] ? JL_ESP_TXT[q.pr][0] : '') + '</small></span></div>'; }).join('') + '</div>';   // [v0.6.23.6]
   VISTA._gzTop = VISTA.filtro ? gzTop(M, pm) : null;   // [v0.6.18]
@@ -2446,6 +2447,51 @@ async function jlSpResto(m) {   // [v0.6.44] GET /saldi (token di lettura, come 
     if (e && isFinite(rr) && rr >= 0) { SP.resto = rr; SP.restoSt = 'ok'; } else { SP.resto = null; SP.restoSt = ''; } }   // assente: nessun parziale, vale il totale
   else SP.restoSt = 'no';
   jlPinta(true);
+}
+/* ═══ [16-dic · v0.6.101 · PROGRAMMATRICE #125 R2 · BRIEF MESA 74, vertice 00:28 (N = 15)] «MESAS CON SALDO HOY» NELLA LISTA DEL JL ═══
+   La mesa 74 è rimasta 6 ore con 10.980 da pagare dopo tre parti, e nessuno l'ha vista. `/saldi` del bordo le calcola già (`mesasASaldo`: solo pagos
+   parziali nella seduta viva e consumo > pagato; mesa, resto, ts_ultimo_pago, meseros), ma nessuno la leggeva con un tempo. Qui: una sezione in Servicio,
+   mesa · garzón · resto · minuti dall'ultimo pago, in rosso oltre SL_ROJO_MIN, la più ferma in alto.
+   · leva `saldo_lista_jl_on` (/salud, `flags`), letta con jlLevaLocali = `levaLocali` del bordo (la stessa regola di snPmLeva della sala: "1"/"TRUE",
+     elenco separato da virgole, il locale così com'è). Spenta = nessuna lettura, nessuna sezione: il jl v0.6.100;
+   · la lettura è quella che il jl fa già per il cierre sin pago e per l'apertura (GET /saldi/<local> col token di lettura), qui ogni JL_POLL_MS a
+     pagina visibile, come la porta. Sul bordo .37 /saldi non ha una leva sua: risponde se LETTURE_FIRMATE_ON è "" (così nel wrangler.toml) o "warn";
+     con un elenco di locali o "1" vorrebbe una persona, e qui la sezione direbbe «No pude leer»;
+   · i minuti si contano sull'ora del bordo (`ts` della risposta) più il tempo passato su questo telefono: l'orologio del telefono non entra;
+   · nessuna schermata aspetta: la sezione si disegna da ciò che è già letto; le mesas che il bordo non sa misurare (`ignote`) si contano, non si nascondono. */
+var SL_ROJO_MIN = 15;   // N del vertice 00:28: una mesa che paga a parti finisce in pochi minuti (la 74: tre parti in 2′41″); 15 minuti fermi = il cobro si è fermato
+var SL = { mesas: null, ignote: 0, srvTs: 0, locTs: 0, err: '', inVolo: false, firma: '' };
+function slOn() { return !DEMO && jlLevaLocali(SAL && SAL.saldo_lista_jl_on); }
+/* pura: le righe della sezione, ordinate per minuti fermi (i più alti in alto; senza ora del pago in fondo) */
+function slRighe(mesas, srvTs, locTs, now) {
+  var adesso = (Number(srvTs) || now) + Math.max(0, now - (Number(locTs) || now));
+  return (mesas || []).filter(function (q) { return q && Math.round(Number(q.resto)) > 0; }).map(function (q) {
+    var ult = Number(q.ts_ultimo_pago) || 0, ms = ult ? Math.max(0, adesso - ult) : null;
+    return { m: String(q.mesa), gz: (Array.isArray(q.meseros) ? q.meseros : []).filter(Boolean).join(', '), resto: Math.round(Number(q.resto)),
+      min: ms == null ? null : Math.floor(ms / 60000), rojo: ms != null && ms > SL_ROJO_MIN * 60000 };
+  }).sort(function (a, b) { return ((b.min == null ? -1 : b.min) - (a.min == null ? -1 : a.min)) || (a.m < b.m ? -1 : a.m > b.m ? 1 : 0); });
+}
+function slHtml() {
+  if (!slOn()) return '';
+  if (SL.mesas == null) return SL.err ? '<div class="vetro alerta"><h4>Mesas con saldo hoy</h4><p>No pude leer las mesas con saldo. Lo intento de nuevo solo.</p></div>' : '';
+  var r = slRighe(SL.mesas, SL.srvTs, SL.locTs, Date.now());
+  if (!r.length && !SL.ignote) return '';
+  return '<div class="vetro' + (r.some(function (x) { return x.rojo; }) ? ' alerta' : '') + '" id="slBox"><h4>Mesas con saldo hoy</h4>' + r.map(function (x) {
+    var st = x.rojo ? ' style="color:var(--urge);font-weight:800"' : '';
+    return '<div class="riga"><span><b>Mesa ' + esc(x.m) + '</b><small' + st + '>' + esc(x.gz || 'sin garzón') + (x.min != null ? ' · último pago hace ' + x.min + '′' : '') + '</small></span>' +
+      '<span class="st"' + st + '>falta ' + pesos(x.resto) + '</span></div>'; }).join('') +
+    (SL.ignote ? '<p style="font-size:12px;color:var(--ink2)">' + (SL.ignote === 1 ? 'Hay 1 mesa con pagos que no sé medir' : 'Hay ' + SL.ignote + ' mesas con pagos que no sé medir') + ': mírala en la sala.</p>' : '') +
+    (SL.err ? '<p style="font-size:11px;color:var(--ink3)">No pude leer de nuevo: es lo último que leí.</p>' : '') + '</div>';
+}
+async function slGiro() {
+  if (!slOn() || SL.inVolo) return;
+  SL.inVolo = true; var c = new AbortController(), to = setTimeout(function () { c.abort(); }, 5000), j = null;
+  try { var r = await fetch(CFG.BORDE + '/saldi/' + encodeURIComponent(LOC_PG[CFG.LOCAL] || CFG.LOCAL), { headers: { 'x-borde-token': CFG.T }, cache: 'no-store', signal: c.signal }); j = await r.json().catch(function () { return null; }); } catch (e) { j = null; }
+  clearTimeout(to); SL.inVolo = false;
+  if (j && j.ok === true && Array.isArray(j.mesas)) { SL.mesas = j.mesas; SL.ignote = Array.isArray(j.ignote) ? j.ignote.length : 0; SL.srvTs = Number(j.ts) || Date.now(); SL.locTs = Date.now(); SL.err = ''; }
+  else SL.err = (j && j.error) || 'sin_respuesta';
+  var f = slHtml(); if (f === SL.firma) return; SL.firma = f;   // si ridisegna solo se la sezione cambia (un minuto in più, una mesa nuova, un errore)
+  if (VISTA.tab === 0 && !VISTA.aperta && !PET.aperta && !VISTA.plz && !VISTA.sol) jlPinta();
 }
 function jlSpMesa(m) { var g = (VISTA.mod && VISTA.mod.gente) || [], out = null; g.forEach(function (p) { (p.mesas || []).forEach(function (x) { if (String(x.m) === String(m) && x.st !== 'libre' && x.st !== 'pagado' && x.tot > 0) out = x; }); }); return out; }
 async function jlSpManda(m) {
@@ -4214,6 +4260,8 @@ setTimeout(jlOcchiGiro, 2500); setInterval(function () { if (!document.hidden) j
 jlPopGiro(); setInterval(function () { if (!document.hidden) jlPopGiro(); }, JL_POLL_MS);   // [v0.6.23.1 · AUT-1218] il pop-up del pago del cliente
 /* [v0.6.27 · P3] la porta: un giro ogni JL_POLL_MS a pagina visibile (il bordo tiene la lettura 30 s in memoria: N telefoni, una lettura); la fascia si aggiorna ogni 30 s */
 setTimeout(puGiro, 1500); setInterval(function () { if (!document.hidden) puGiro(); }, JL_POLL_MS); setInterval(puBandaPinta, 30000);
+/* [16-dic · v0.6.101 · #125 R2] «Mesas con saldo hoy»: un giro ogni JL_POLL_MS a pagina visibile; a leva saldo_lista_jl_on spenta slGiro esce prima di leggere */
+setTimeout(slGiro, 2500); setInterval(function () { if (!document.hidden) slGiro(); }, JL_POLL_MS);
 /* [v0.3.0] la caja: una lettura all'avvio (il pallino), poi ogni 20 s col tab Caja aperto, ogni 60 s altrimenti; e il cronometro dell'aviso al secondo */
 cjGiro();
 setInterval(function () { if (!document.hidden && (VISTA.tab === 2 || Date.now() - CJ.tryTs > 60000)) cjGiro(); }, JL_POLL_MS);
