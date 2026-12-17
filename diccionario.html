@@ -16,6 +16,8 @@
   Con f5: el aviso después de un «Sí» sigue la respuesta (conversion: entrada «Listo.» · propuesta_a_ale «Enviado a Ale para aprobar» ·
   sin_cambio «Sin cambios.»); «Sin cuánto trae» en compras; «Ya existe X: ¿es el mismo?» al crear lo que llegó en factura (gesto es_ese);
   «No es mercadería» (gestos fuera / adentro); Ale ve las propuestas de cuánto trae (aprobar / devolver).
+  Vertice 20:22: Ale ve cuántas propuestas están pendientes (propuestas_pendientes del borde); un «Sí» sobre un código que estaba «fuera»
+  lo dice en el aviso («Estaba fuera · va a Ale para aprobar», o «Estaba fuera · Listo.» si el esquema lo dejó aprobado): nunca en silencio.
 -->
 <style>
 :root{--bg:#F6F4EF;--card:#fff;--ink:#1F2329;--mute:#6b7280;--line:#e6e2d8;--gold:#E0A94A;--gold2:#8A5A12;--ok:#1f7a4d;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fff4d6;--bad:#b42318;--badbg:#fde8e6}
@@ -165,7 +167,7 @@ function leer(){
   return api('/diccionario/estado').then(function(j){
     if (sesionVencida(j)) { toast('Tu sesión venció: vuelve a entrar con tu PIN.'); setTimeout(function(){ PinsitaAuth.logout(); }, 1500); return; }
     if (!j.ok) { ESTADO_RED = j.error || 'error'; pinta(); return; }
-    S = { productos: j.productos || [], codigos: j.codigos || [], proveedores: j.proveedores || [], lineas: j.lineas || [], perfiles: j.perfiles || [], leido_ts: j.leido_ts, f5: j.f5 === true };
+    S = { productos: j.productos || [], codigos: j.codigos || [], proveedores: j.proveedores || [], lineas: j.lineas || [], perfiles: j.perfiles || [], leido_ts: j.leido_ts, f5: j.f5 === true, propuestas_pendientes: typeof j.propuestas_pendientes === 'number' ? j.propuestas_pendientes : null };
     S.lineas.forEach(function(l){ l.fecha_emision = String(l.fecha_emision || '').slice(0, 10); });   // una fecha de factura es un día, no una hora
     ESTADO_RED = ''; indexa(); guarda();
     if (!perfil || S.perfiles.indexOf(perfil) < 0) { perfil = S.perfiles[0] || null; vista = perfil ? MENU[perfil][0][0] : null; }
@@ -463,6 +465,7 @@ function vCrear(){
       return '<div class="fila" style="margin-top:6px"><input type="checkbox" data-herm="' + esc(k) + '" ' + (t.hsel[k] && puede ? 'checked' : '') + (puede ? '' : ' disabled') + '> <div><b>' + esc(h.nombre) + '</b><div class="muted mono">' + esc(h.c.codigo) + (puede ? '' : ' · llega en ' + esc(h.unidades.join(', ')) + ': confírmalo aparte') + '</div></div></div>'; }).join('') + '</div>';
   return atras + '<div class="q0" style="margin-top:12px">' + (t.esEse ? 'Sí, es ese' : t.fijo ? '¿Cuánto trae?' : '¿Qué es esto?') + '</div>' +
     '<div class="fact" style="margin-bottom:14px"><div class="t">Así llegó · factura N° ' + esc(t.l.folio) + ' del ' + esc(t.l.fecha_emision) + '</div><b>' + esc(t.l.nombre) + '</b><div class="muted">' + esc(provNombre(t.c.rut_proveedor)) + ' · código <span class="mono">' + esc(t.c.codigo) + '</span> · ' + esc(t.l.cantidad) + ' ' + esc(t.l.unidad) + (t.l.precio_unitario ? ' a $ ' + fmt(t.l.precio_unitario) : '') + '</div></div>' +
+    (F5() && IX.cod[t.c.rut_proveedor + '|' + t.c.codigo] && IX.cod[t.c.rut_proveedor + '|' + t.c.codigo].estado === 'fuera' ? '<div class="semaf warn" style="margin:0 0 14px" data-erafuera><b class="big">Estaba en «No es mercadería»</b>Si dices «Sí», se liga y Ale lo revisa.</div>' : '') +
     (t.provNuevo ? '<div class="semaf warn" style="margin:0 0 14px"><b class="big">Proveedor nuevo</b>' + esc(t.provNuevo.razon_social || provNombre(t.c.rut_proveedor)) + ': lo leímos de la factura. Completa su ficha abajo: sin ficha completa no se crea.</div>' : '') +
     (t.fijo ? (t.esEse && IX.prod[t.esEse] ? '<div class="muted" style="margin-bottom:8px">El código deja «' + esc(nombreDe(IX.prod[t.esEse])) + '» y pasa a este producto.</div>' : '') :
     '<div class="blk"><label style="margin-top:0">¿Es un producto que ya tenemos?</label><input id="buscaP" value="' + esc(t.buscar || '') + '" placeholder="Busca por nombre" style="width:100%">' +
@@ -492,6 +495,8 @@ function confirmarCodigo(){
   var t = trabajo; var uni = {}; Object.keys(t.uni).forEach(function(u){ uni[u] = Number(t.uni[u]); });
   var p = { gesto: 'codigo_si', rut_proveedor: t.c.rut_proveedor, codigo: t.c.codigo, unidades: uni };
   if (F5() && t.esEse && t.rec) { p.gesto = 'es_ese'; p.desde = t.esEse; }   // v0.3.0 · O14
+  // vertice 20:22: el «fuera» no es una barrera, pero no pasa en silencio: el aviso lo dice, con lo que el esquema respondió
+  var x0 = IX.cod[t.c.rut_proveedor + '|' + t.c.codigo], eraFuera = F5() && ((x0 && x0.estado === 'fuera') || t.c.estado === 'fuera'), txtFuera = '';
   var rec = t.rec && IX.prod[t.rec];
   if (rec) p.producto_id = rec.producto_id; else { p.producto_id = idNuevo(); p.generico = t.generico; p.caracteristica = t.caracteristica; p.zonas = t.zonas; p.familia = t.familia.trim(); p.utm = t.utm; }
   if (t.provNuevo) p.proveedor_nuevo = provPayload(t.provNuevo);
@@ -504,10 +509,12 @@ function confirmarCodigo(){
   // v0.3.0 · F5: en una cadena (el «Sí» y sus hermanos) el último aviso no tapa lo que se fue a Ale
   var aAle = 0, cuenta = function(j){ if (j && j.ok && !j.ya && j.conversion === 'propuesta_a_ale') aAle++; };
   var volver = t.volver || 'porcrear';
-  var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir(volver); if (hs.length && aAle) toast('Listo. ' + aAle + (aAle === 1 ? ' se fue' : ' se fueron') + ' a Ale para aprobar.', 5000); return; }
+  var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir(volver); if (txtFuera) toast(txtFuera + (hs.length && aAle ? ' ' + aAle + (aAle === 1 ? ' se fue' : ' se fueron') + ' a Ale para aprobar.' : ''), 6000); else if (hs.length && aAle) toast('Listo. ' + aAle + (aAle === 1 ? ' se fue' : ' se fueron') + ' a Ale para aprobar.', 5000); return; }
     var h = hs[i], u2 = {}; h.unidades.forEach(function(u){ u2[u] = uni[u]; });
     gesto({ gesto: 'codigo_si', rut_proveedor: h.c.rut_proveedor, codigo: h.c.codigo, unidades: u2, producto_id: p.producto_id }, function(j){ cuenta(j); if (j.ok) siguiente(i + 1); }); };
-  var si = function(){ gesto(p, function(j){ cuenta(j); if (j.ok) siguiente(0); }); };
+  var si = function(){ gesto(p, function(j){ cuenta(j);
+    if (eraFuera && j && j.ok) txtFuera = 'Estaba fuera · ' + (j.ya ? 'ya estaba registrado.' : j.codigo_estado === 'aprobado' && j.conversion !== 'propuesta_a_ale' ? 'Listo.' : 'va a Ale para aprobar.');
+    if (j.ok) siguiente(0); }); };
   if (corr) gesto(corr, function(j){ if (j.ok) si(); }); else si();
 }
 function vProveedores(){
@@ -524,6 +531,7 @@ function vProveedores(){
 function vAprobar(){
   var xs = porAprobar();
   return '<div class="q0">Por aprobar</div><div class="q0sub">' + (xs.length ? (xs.length === 1 ? 'Tienes 1 cosa por aprobar.' : 'Tienes ' + xs.length + ' cosas por aprobar.') : 'Nada por aprobar.') + ' (En app_ale llega con el colibrí rojo, después de la entrega del jueves.)</div>' +
+    (F5() && S.propuestas_pendientes != null ? '<div class="blk" data-pendientes><b>' + fmt(S.propuestas_pendientes) + '</b> ' + (S.propuestas_pendientes === 1 ? 'propuesta de cuánto trae pendiente' : 'propuestas de cuánto trae pendientes') + ' en todo el Diccionario.</div>' : '') +
     xs.map(function(x){ if (x.prop) return cartaPropuesta(x.p, x.c);
       var p = x.p, c = x.c, ps = preciosDe(p), v = ps.map(function(y){ return y.putm; }), ult = ps[0];
       var tit = c ? 'Código nuevo de ' + esc(provNombre(c.rut_proveedor)) + ': el precio no cuadra' : 'Producto nuevo';
@@ -565,7 +573,7 @@ function vSinCuanto(){
 function vFuera(){
   var xs = S.codigos.filter(function(c){ return c.estado === 'fuera'; });
   return '<div class="q0">No es mercadería</div><div class="q0sub">Códigos de factura que no son productos (flete, logística, servicios). No aparecen en «Por crear» y la bodega no los recibe como stock.</div>' +
-    (xs.length ? xs.map(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0]; return '<div class="item"><span class="ico">🚚</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span> · ' + esc(c.quien || '') + '</div></div><button class="btn sm ghost" data-adentro="' + esc(c.rut_proveedor + '|' + c.codigo) + '">Devolver a Por crear</button></div>'; }).join('')
+    (xs.length ? xs.map(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0]; return '<div class="item"><span class="ico">🚚</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span> · ' + esc(c.quien || '') + '</div></div><button class="btn sm ghost" data-adentro="' + esc(c.rut_proveedor + '|' + c.codigo) + '">Devolver a Por crear</button> <button class="btn sm primary" data-crearc="' + esc(c.rut_proveedor + '|' + c.codigo) + '">¿Qué es?</button></div>'; }).join('')
       : '<div class="blk muted">Nada marcado como «No es mercadería».</div>');
 }
 
