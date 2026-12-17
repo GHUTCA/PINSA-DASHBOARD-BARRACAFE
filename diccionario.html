@@ -69,7 +69,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
   <nav id="nav"></nav>
   <div class="esp"></div>
   <span class="userchip" id="uchip"></span>
-  <span id="ver">diccionario v0.1.1</span>
+  <span id="ver">diccionario v0.2.0</span>
 </div></header>
 <main id="vista"><div class="blk muted">Cargando…</div></main>
 <div id="toast"></div>
@@ -77,7 +77,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
 <script>
 (function(){
 'use strict';
-var VER = 'diccionario v0.1.1';
+var VER = 'diccionario v0.2.0';
 var BORDE = 'https://pinsita-borde.alberto-agostini.workers.dev';
 var ZONAS = { BKS: ['Barra', 'Cocina', 'Cocina central'], PINSA: ['Barra Café', 'Barra 2', 'Cocina'], EXO: ['Barra', 'Cocina'] };
 var UTMS = ['Gr', 'CC', 'Unidad'];
@@ -159,10 +159,14 @@ function leer(){
   }).catch(function(){ ESTADO_RED = 'sin_red'; pinta(); });
 }
 /* un gesto: uid antes de salir; si la red falla queda en «pendientes» con el MISMO uid y se reintenta (el borde responde «ya» si ya entró) */
+// O7: un uid que todavía está en vuelo no se vuelve a mandar (el reintento de los pendientes podía cruzarse con el primer envío)
+var EN_VUELO = {};
 function gesto(p, alFin){
   if (!p.uid) p.uid = uidNuevo();
+  if (EN_VUELO[p.uid]) return Promise.resolve(null);
+  EN_VUELO[p.uid] = 1;
   toast('Enviando…', 15000);
-  return api('/diccionario/gesto', { method: 'POST', body: p }).then(function(j){
+  return api('/diccionario/gesto', { method: 'POST', body: p }).finally(function(){ delete EN_VUELO[p.uid]; }).then(function(j){
     PEND = PEND.filter(function(x){ return x.uid !== p.uid; }); guarda();
     if (sesionVencida(j)) { toast('Tu sesión venció: vuelve a entrar con tu PIN.'); return; }
     if (!j.ok) { toast(textoError(j), 6000); if (alFin) alFin(j); return j; }
@@ -208,6 +212,37 @@ function porCrear(){
   var cs = S.codigos.filter(function(c){ return c.estado === 'sin_producto'; });
   return { ps: ps, cs: cs };
 }
+/* F4 · cuánto se gastó en un código y en cuántas facturas: «Por crear» va por gasto, no por nombre */
+function gastoDe(rut, cod){ var ls = IX.lin[rut + '|' + cod] || [], g = 0, fs = {}; ls.forEach(function(l){ g += l.monto != null ? Number(l.monto) || 0 : (Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0); fs[l.folio] = 1; }); /* el borde no manda monto: cantidad × precio */ return { g: g, n: Object.keys(fs).length }; }
+/* F1 · leer el nombre de la factura con lo que el Diccionario ya conoce (mockup v5, leer(nom)) */
+function normN(s){ return ' ' + String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/(\d+)\s*-\s*(\d+)/g, '$1/$2').replace(/[^A-Z0-9/]+/g, ' ').replace(/\s+/g, ' ') + ' '; }
+var SINON = { 'PELADO DESVENADO': ['PELADO DESVENADO', 'PELADO DESV', 'PYD'], 'BRASIL': ['BRASIL', 'BRA'], 'PARAGUAY': ['PARAGUAY', 'PAR'] };
+function aparece(v, N){ var k = normN(v).trim(); return (SINON[k] || [k]).some(function(s){ return s && N.indexOf(' ' + s + ' ') >= 0; }); }
+function leerNombre(nom){
+  var N = normN(nom);
+  var gen = Object.keys(IX.gens).filter(function(g){ var k = normN(g).trim(); return k.length >= 3 && N.indexOf(' ' + k + ' ') >= 0; }).sort(function(a, b){ return b.length - a.length; })[0] || '';
+  var car = {};
+  if (gen) { var vals = IX.valores[gen] || {}; Object.keys(vals).forEach(function(k){ var h = vals[k].filter(function(v){ return aparece(v, N); }).sort(function(a, b){ return b.length - a.length; })[0]; if (h) car[k] = h; }); }
+  var w = N.trim().split(' ').filter(function(x){ return x.length >= 3 && !/\d/.test(x); })[0] || '';
+  return { generico: gen, caracteristica: car, palabra: w };
+}
+/* F1 · los otros códigos del mismo proveedor, todavía sin producto, con el mismo nombre base (primera palabra): se ligan de una vez */
+function hermanos(c, nom){
+  var w = leerNombre(nom).palabra, N = normN(nom).trim(); if (!w) return [];
+  return S.codigos.filter(function(x){ if (x === c || x.rut_proveedor !== c.rut_proveedor || x.estado !== 'sin_producto') return false;
+    var l = lineasDe(x.rut_proveedor, x.codigo)[0]; var n = normN(l ? l.nombre : x.nombre_factura).trim(); return n.split(' ')[0] === w || n === N; })
+    .map(function(x){ var l = lineasDe(x.rut_proveedor, x.codigo)[0]; var nom2 = l ? l.nombre : (x.nombre_factura || x.codigo); var us = {}; lineasDe(x.rut_proveedor, x.codigo).forEach(function(y){ us[y.unidad] = 1; });
+      return { c: x, nombre: nom2, igual: normN(nom2).trim() === N, unidades: Object.keys(us) }; })
+    .sort(function(a, b){ return (b.igual ? 1 : 0) - (a.igual ? 1 : 0); }).slice(0, 8);
+}
+/* F2 · los códigos que ya tiene un producto, para reconocerlo por lo que se compra */
+function codigosTxt(p, max){ var cs = IX.codsDe[p.producto_id] || []; if (!cs.length) return 'sin códigos todavía';
+  return cs.slice(0, max || 3).map(function(c){ return provNombre(c.rut_proveedor) + ' · ' + (c.nombre_factura || c.codigo); }).join(' — ') + (cs.length > (max || 3) ? ' — y ' + (cs.length - (max || 3)) + ' más' : ''); }
+/* F3 · el último precio por unidad de receta de cada código ya ligado */
+function ultimoPutm(c){ var us = c.unidades || {}; var l = lineasDe(c.rut_proveedor, c.codigo).filter(function(x){ return Number(us[x.unidad]) > 0 && x.precio_unitario > 0; })[0]; return l ? { putm: l.precio_unitario / Number(us[l.unidad]), l: l } : null; }
+function famRevisar(f){ return !f || /^\(revisar/.test(f); }
+/* un producto «pedido» que no pidió cocina: nació de una factura (el carico «Por crear» validado, o un código de factura) */
+function esDeFactura(p){ return /^(Por crear \(validado\)|\(llegó en factura\))$/.test(String(p.pidio || '')); }
 
 /* ═══ qué ve cada perfil ═══ */
 function ir(v, d){ vista = v; detalle = d || null; pinta(); window.scrollTo(0, 0); }
@@ -269,20 +304,32 @@ function vPedidos(){
 function vPorCrear(){
   var pc = porCrear(), q = PC.q.toLowerCase();
   var cs = pc.cs.filter(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0]; var t = (c.codigo + ' ' + (c.nombre_factura || '') + ' ' + (l ? l.nombre : '') + ' ' + provNombre(c.rut_proveedor)).toLowerCase(); return !q || t.indexOf(q) >= 0; });
-  cs.sort(function(a, b){ var o = { recepcion: 0, devuelto: 1 }; return (o[a.origen] == null ? 9 : o[a.origen]) - (o[b.origen] == null ? 9 : o[b.origen]) || (a.ts < b.ts ? 1 : -1); });
+  var G = {}; cs.forEach(function(c){ G[c.rut_proveedor + '|' + c.codigo] = gastoDe(c.rut_proveedor, c.codigo); });
+  var gk = function(c){ return G[c.rut_proveedor + '|' + c.codigo]; };
+  // F4: primero lo frenado en la recepción y lo devuelto; después por gasto y por cuántas facturas (Alberto 15:36)
+  cs.sort(function(a, b){ var o = { recepcion: 0, devuelto: 1 }; return (o[a.origen] == null ? 9 : o[a.origen]) - (o[b.origen] == null ? 9 : o[b.origen]) || gk(b).g - gk(a).g || gk(b).n - gk(a).n || (a.ts < b.ts ? 1 : -1); });
+  var deCocina = pc.ps.filter(function(p){ return !esDeFactura(p); }), deFactura = pc.ps.filter(esDeFactura);
+  var itemP = function(p){ var f = esDeFactura(p); return '<div class="item" data-crearp="' + esc(p.producto_id) + '"><span class="ico">' + (f ? '📄' : '🧑‍🍳') + '</span><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b><div class="muted">' + (f ? esc(codigosTxt(p, 2)) : 'lo pidió ' + esc(p.pidio || '—') + ' · para ' + esc(zonasTxt(p))) + (p.estado === 'devuelto' ? ' · <b style="color:var(--bad)">devuelto por Ale</b>' : '') + (!f && p.nota ? ' · «' + esc(p.nota) + '»' : '') + '</div></div><span class="btn sm primary">Crear</span></div>'; };
   return '<div class="q0">Por crear</div><div class="q0sub">Lo que pidió cocina, y los códigos que llegaron en una factura y nadie conoce.</div>' +
-    (pc.ps.length ? '<div class="donde">Pedidos de cocina</div>' + pc.ps.map(function(p){ return '<div class="item" data-crearp="' + esc(p.producto_id) + '"><span class="ico">🧑‍🍳</span><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b><div class="muted">lo pidió ' + esc(p.pidio || '—') + ' · para ' + esc(zonasTxt(p)) + (p.estado === 'devuelto' ? ' · <b style="color:var(--bad)">devuelto por Ale</b>' : '') + (p.nota ? ' · «' + esc(p.nota) + '»' : '') + '</div></div><span class="btn sm primary">Crear</span></div>'; }).join('') : '') +
-    '<div class="donde" style="margin-top:16px">Códigos de las facturas sin producto · ' + pc.cs.length + '</div>' +
+    (deCocina.length ? '<div class="donde">Pedidos de cocina</div>' + deCocina.map(itemP).join('') : '') +
+    (deFactura.length ? '<div class="donde" style="margin-top:16px">Productos nuevos de las facturas · falta familia, zona y unidad · ' + deFactura.length + '</div>' + deFactura.map(itemP).join('') : '') +
+    '<div class="donde" style="margin-top:16px">Códigos de las facturas sin producto · ' + pc.cs.length + ' · primero los de más gasto</div>' +
     '<div class="blk"><input type="search" id="pcq" placeholder="Busca por código, nombre o proveedor" value="' + esc(PC.q) + '" style="width:100%"></div>' +
     cs.slice(0, 150).map(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0];
-      return '<div class="item" data-crearc="' + esc(c.rut_proveedor + '|' + c.codigo) + '"><span class="ico">📄</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span>' + (l ? ' · factura N° ' + esc(l.folio) + ' del ' + esc(l.fecha_emision) + ' · ' + esc(l.cantidad) + ' ' + esc(l.unidad) : '') +
+      var gg = gk(c);
+      return '<div class="item" data-crearc="' + esc(c.rut_proveedor + '|' + c.codigo) + '"><span class="ico">📄</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span>' + (gg.n ? ' · <b>$ ' + fmt(gg.g) + '</b> en ' + gg.n + (gg.n === 1 ? ' factura' : ' facturas') : '') + (l ? ' · última N° ' + esc(l.folio) + ' del ' + esc(l.fecha_emision) + ' · ' + esc(l.cantidad) + ' ' + esc(l.unidad) : '') +
         (c.origen === 'recepcion' ? ' · <b style="color:var(--bad)">frenado en la recepción</b>' : c.origen === 'devuelto' ? ' · <b style="color:var(--bad)">devuelto por Ale</b>' : '') + '</div></div><span class="btn sm primary">¿Qué es?</span></div>'; }).join('') +
     (cs.length > 150 ? '<div class="muted">… y ' + (cs.length - 150) + ' más: busca para acotar.</div>' : '') +
     (!pc.ps.length && !pc.cs.length ? '<div class="blk muted">Nada por crear.</div>' : '');
 }
 function abrirPedido(id){
   var p = IX.prod[id]; if (!p) return;
-  trabajo = { tipo: 'pedido', p: p, generico: p.generico, caracteristica: Object.assign({}, p.caracteristica || {}), zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: '', provNuevo: null, cod: '', corregir: false };
+  // nacido de una factura: el proveedor y el código ya se saben (vienen ligados); qué es y características se leen del nombre
+  var c0 = (IX.codsDe[p.producto_id] || [])[0], prov0 = (p.proveedores || []).filter(function(r){ return IX.prov[r]; })[0] || '';
+  var lee = esDeFactura(p) ? leerNombre(p.generico) : null, f = esDeFactura(p);
+  if (lee && lee.generico === p.generico) lee = null;   // el propio nombre de la factura no es un genérico conocido
+  trabajo = { tipo: 'pedido', p: p, generico: lee && lee.generico ? lee.generico : p.generico, caracteristica: Object.assign({}, lee && lee.generico ? lee.caracteristica : (p.caracteristica || {})),
+    zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: f ? prov0 : '', provNuevo: null, cod: f && c0 ? c0.codigo : '', corregir: !!(lee && lee.generico) };
   ir('crear');
 }
 function abrirCodigo(k){
@@ -290,8 +337,15 @@ function abrirCodigo(k){
   var ls = lineasDe(c.rut_proveedor, c.codigo); var l = ls[0] || { nombre: c.nombre_factura || c.codigo, unidad: '(vacía)', folio: '—', fecha_emision: '—', cantidad: '', precio_unitario: 0, razon_emisor: '' };
   var us = {}; (ls.length ? ls : [l]).forEach(function(y){ if (!(y.unidad in us)) us[y.unidad] = Number((c.unidades || {})[y.unidad]) || propone(y) || null; });
   var provExiste = !!IX.prov[c.rut_proveedor];
-  trabajo = { tipo: 'codigo', c: c, l: l, rec: null, generico: '', caracteristica: {}, zonas: [], familia: '', utm: '', corregir: false, buscar: '',
-    provNuevo: provExiste ? null : { razon_social: l.razon_emisor || '', rut_proveedor: c.rut_proveedor }, uni: us };
+  // F1: qué es y sus características se leen del nombre; la búsqueda ya propone los productos con el mismo genérico
+  var lee = leerNombre(l.nombre);
+  var fam0 = ''; if (lee.generico) S.productos.some(function(p){ if (p.generico === lee.generico && !famRevisar(p.familia)) { fam0 = p.familia; return true; } return false; });
+  var utm0 = ''; if (lee.generico) S.productos.some(function(p){ if (p.generico === lee.generico && p.utm) { utm0 = p.utm; return true; } return false; });
+  var herm = hermanos(c, l.nombre);
+  var sel = {}; herm.forEach(function(h){ if (h.igual && h.unidades.every(function(u){ return u in us; })) sel[h.c.rut_proveedor + '|' + h.c.codigo] = 1; });
+  // sin un genérico conocido en el nombre, «qué es» se propone con su primera palabra (CAMARON): se corrige si no es
+  trabajo = { tipo: 'codigo', c: c, l: l, rec: null, generico: lee.generico || lee.palabra, caracteristica: lee.caracteristica, zonas: [], familia: fam0, utm: utm0, corregir: false, buscar: lee.generico || lee.palabra,
+    provNuevo: provExiste ? null : { razon_social: l.razon_emisor || '', rut_proveedor: c.rut_proveedor }, uni: us, herm: herm, hsel: sel };
   ir('crear');
 }
 function fichaProv(o){ return '<div class="blk"><h4><span class="n">!</span>Ficha del proveedor nuevo · todo obligatorio</h4><div class="ficha">' +
@@ -309,10 +363,10 @@ function vCrear(){
     var falta = [].concat(t.generico.trim() ? [] : ['qué es'], t.zonas.length ? [] : ['para dónde'], t.familia.trim() ? [] : ['familia'], t.utm ? [] : ['unidad de receta'],
       t.prov ? [] : t.provNuevo ? provFalta(t.provNuevo).map(function(x){ return 'proveedor: ' + x; }) : ['a quién se compra']);
     var ok = !falta.length;
-    return atras + '<div class="q0" style="margin-top:12px">Crear lo que pidió cocina</div>' +
-      '<div class="espejo"><span class="tag">Lo pidió ' + esc(t.p.pidio || '—') + '</span><div class="nombre">' + esc(nombreDe(t)) + '</div><div class="muted">para ' + esc(zonasTxt(t)) + (t.p.nota ? ' · «' + esc(t.p.nota) + '»' : '') + '</div>' +
+    return atras + '<div class="q0" style="margin-top:12px">' + (esDeFactura(t.p) ? 'Crear lo que llegó en factura' : 'Crear lo que pidió cocina') + '</div>' +
+      '<div class="espejo"><span class="tag">' + (esDeFactura(t.p) ? 'Llegó en factura · ' + esc(codigosTxt(t.p, 1)) : 'Lo pidió ' + esc(t.p.pidio || '—')) + '</span><div class="nombre">' + esc(nombreDe(t)) + '</div><div class="muted">para ' + esc(zonasTxt(t)) + (t.p.nota && !esDeFactura(t.p) ? ' · «' + esc(t.p.nota) + '»' : '') + '</div>' +
       '<div style="margin-top:8px"><span class="chip ' + (t.corregir ? 'on' : '') + '" data-corregir>' + (t.corregir ? 'Listo' : 'Corregir') + '</span></div></div>' +
-      (t.corregir ? '<div class="blk">' + chipsQue(t) + '<label>Para dónde</label>' + chipsZona(t) + '</div>' : '') +
+      (t.corregir ? '<div class="blk">' + chipsQue(t) + '<label>Para dónde</label>' + chipsZona(t) + '</div>' : !(t.p.zonas || []).length ? '<div class="blk"><label style="margin-top:0">Para dónde</label>' + chipsZona(t) + '</div>' : '') +
       '<div class="blk"><h4><span class="n">1</span>Familia y unidad de receta</h4>' + selFamUtm(t) + '</div>' +
       '<div class="blk"><h4><span class="n">2</span>A quién se compra</h4><div>' + S.proveedores.map(function(v){ return '<span class="chip ' + (t.prov === v.rut_proveedor ? 'on' : '') + '" data-prov="' + esc(v.rut_proveedor) + '">' + esc(v.nombre) + '</span>'; }).join('') +
       '<span class="chip ' + (t.provNuevo ? 'on' : '') + '" data-provnuevo>+ Proveedor nuevo</span></div></div>' + (t.provNuevo ? fichaProv(t.provNuevo) : '') +
@@ -321,19 +375,37 @@ function vCrear(){
   }
   var rec = t.rec && IX.prod[t.rec]; var utm = rec ? rec.utm : t.utm;
   var uniOk = Object.keys(t.uni).every(function(u){ return Number(t.uni[u]) > 0; }); var nuevo = !rec;
-  var falta2 = [].concat(nuevo ? [].concat(t.generico.trim() ? [] : ['qué es'], t.zonas.length ? [] : ['para dónde'], t.familia.trim() ? [] : ['familia'], t.utm ? [] : ['unidad de receta']) : [],
+  // F3: si el producto elegido no tiene zona o su familia está por revisar, se completa aquí, antes del «Sí»
+  var falta2 = [].concat(nuevo ? [].concat(t.generico.trim() ? [] : ['qué es'], t.zonas.length ? [] : ['para dónde'], t.familia.trim() ? [] : ['familia'], t.utm ? [] : ['unidad de receta']) :
+      [].concat(t.zonas.length ? [] : ['para dónde'], famRevisar(rec.familia) && famRevisar(t.familia.trim()) ? ['familia'] : []),
     uniOk ? [] : ['cuánto trae'], t.provNuevo ? provFalta(t.provNuevo).map(function(x){ return 'proveedor: ' + x; }) : []);
   var ok2 = !falta2.length;
   var frase = '¿Es <b>' + esc(rec ? nombreDe(rec) : (t.generico ? nombreDe(t) : '…')) + '</b>, ' + Object.keys(t.uni).map(function(u){ return unidadTxt(u, t.uni[u], utm); }).join(' y ') + '?';
-  var q = (t.buscar || '').toLowerCase();
-  var cand = q.length >= 2 ? S.productos.filter(function(p){ return p.estado !== 'inactivo' && nombreDe(p).toLowerCase().indexOf(q) >= 0; }).slice(0, 30) : [];
+  var q = normN(t.buscar || '').trim();
+  // F2: la búsqueda mira el nombre y los códigos ya ligados (sin acentos), y bajo cada nombre se ven sus códigos
+  var cand = q.length >= 2 ? S.productos.filter(function(p){ return p.estado !== 'inactivo' && (normN(nombreDe(p)).indexOf(q) >= 0 || (IX.codsDe[p.producto_id] || []).some(function(c){ return normN(c.nombre_factura).indexOf(q) >= 0; })); })
+    .sort(function(a, b){ return (b.generico === t.generico ? 1 : 0) - (a.generico === t.generico ? 1 : 0) || (nombreDe(a) < nombreDe(b) ? -1 : 1); }).slice(0, 30) : [];
+  if (rec && cand.indexOf(rec) < 0) cand.unshift(rec);
+  var miPutm = t.l.precio_unitario > 0 && Number(t.uni[t.l.unidad]) > 0 ? t.l.precio_unitario / Number(t.uni[t.l.unidad]) : null;
+  var ficha = !rec ? '' : '<div class="blk"><h4>El producto elegido</h4><div><b>' + esc(nombreDe(rec)) + '</b> ' + tagEstado(rec) + '</div>' +
+    '<div class="muted">' + famTxt(rec.familia) + ' · para ' + esc(zonasTxt(rec)) + ' · unidad de receta ' + esc(rec.utm || '—') + '</div>' +
+    '<table style="margin-top:6px"><tbody>' + (IX.codsDe[rec.producto_id] || []).map(function(c){ var u = ultimoPutm(c); return '<tr><td>' + esc(provNombre(c.rut_proveedor)) + ' · ' + esc(c.nombre_factura || c.codigo) + '<div class="muted mono">' + esc(c.codigo) + '</div></td><td class="num">' + (u ? '$ ' + fmt2(u.putm) + ' / ' + esc(rec.utm || '') + '<div class="muted">' + esc(u.l.fecha_emision) + '</div>' : '<span class="muted">sin conversión</span>') + '</td></tr>'; }).join('') +
+    '<tr><td><b>Esta factura</b> · ' + esc(provNombre(t.c.rut_proveedor)) + '</td><td class="num"><b>' + (miPutm ? '$ ' + fmt2(miPutm) + ' / ' + esc(rec.utm || '') : '—') + '</b></td></tr></tbody></table>' +
+    (!(rec.zonas || []).length || famRevisar(rec.familia) ? '<div class="semaf warn" style="margin:10px 0 0"><b class="big">Complétalo antes del «Sí»</b>' + (!(rec.zonas || []).length ? 'No tiene zona. ' : '') + (famRevisar(rec.familia) ? 'Su familia está por revisar.' : '') + '</div>' +
+      '<label>Para dónde</label>' + chipsZona(t) + (famRevisar(rec.familia) ? selFamUtm({ familia: t.familia, utm: rec.utm || '' }).replace('<select id="tutm"', '<select id="tutm" disabled') : '') : '') + '</div>';
+  var herm = (t.herm || []).filter(function(h){ var x = IX.cod[h.c.rut_proveedor + '|' + h.c.codigo]; return x && x.estado === 'sin_producto'; });
+  var hermTxt = !herm.length ? '' : '<div class="blk"><h4>Otros códigos de ' + esc(provNombre(t.c.rut_proveedor)) + ' con el mismo nombre</h4><div class="muted">Márcalos si son el mismo producto: se ligan con este «Sí».</div>' +
+    herm.map(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; var puede = h.unidades.every(function(u){ return Number(t.uni[u]) > 0; });
+      return '<div class="fila" style="margin-top:6px"><input type="checkbox" data-herm="' + esc(k) + '" ' + (t.hsel[k] && puede ? 'checked' : '') + (puede ? '' : ' disabled') + '> <div><b>' + esc(h.nombre) + '</b><div class="muted mono">' + esc(h.c.codigo) + (puede ? '' : ' · llega en ' + esc(h.unidades.join(', ')) + ': confírmalo aparte') + '</div></div></div>'; }).join('') + '</div>';
   return atras + '<div class="q0" style="margin-top:12px">¿Qué es esto?</div>' +
     '<div class="fact" style="margin-bottom:14px"><div class="t">Así llegó · factura N° ' + esc(t.l.folio) + ' del ' + esc(t.l.fecha_emision) + '</div><b>' + esc(t.l.nombre) + '</b><div class="muted">' + esc(provNombre(t.c.rut_proveedor)) + ' · código <span class="mono">' + esc(t.c.codigo) + '</span> · ' + esc(t.l.cantidad) + ' ' + esc(t.l.unidad) + (t.l.precio_unitario ? ' a $ ' + fmt(t.l.precio_unitario) : '') + '</div></div>' +
     (t.provNuevo ? '<div class="semaf warn" style="margin:0 0 14px"><b class="big">Proveedor nuevo</b>' + esc(t.provNuevo.razon_social || provNombre(t.c.rut_proveedor)) + ': lo leímos de la factura. Completa su ficha abajo: sin ficha completa no se crea.</div>' : '') +
     '<div class="blk"><label style="margin-top:0">¿Es un producto que ya tenemos?</label><input id="buscaP" value="' + esc(t.buscar || '') + '" placeholder="Busca por nombre" style="width:100%">' +
-    '<div style="margin-top:8px">' + cand.map(function(p){ return '<span class="chip ' + (t.rec === p.producto_id ? 'on' : '') + '" data-rec="' + esc(p.producto_id) + '">' + esc(nombreDe(p)) + '</span>'; }).join('') +
+    '<div style="margin-top:8px">' + cand.map(function(p){ return '<div class="item' + (t.rec === p.producto_id ? ' on' : '') + '" data-rec="' + esc(p.producto_id) + '" style="' + (t.rec === p.producto_id ? 'outline:2px solid var(--ok)' : '') + '"><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b> ' + (p.estado !== 'activo' ? tagEstado(p) : '') + '<div class="muted">' + esc(codigosTxt(p, 2)) + '</div></div>' + (t.rec === p.producto_id ? '<span class="badge ok">elegido</span>' : '') + '</div>'; }).join('') +
     '<span class="chip ' + (!t.rec ? 'on' : '') + '" data-rec="">Es uno nuevo</span></div></div>' +
+    ficha +
     (nuevo ? '<div class="blk">' + chipsQue(t) + '<label>Para dónde</label>' + chipsZona(t) + selFamUtm(t) + '</div>' : '') +
+    hermTxt +
     '<div class="blk"><label style="margin-top:0">Cuánto trae</label>' + Object.keys(t.uni).map(function(u){ return '<div class="fila" style="margin-bottom:6px">1 <b>' + esc(u) + '</b> = <input type="number" min="0" step="any" data-univ="' + esc(u) + '" value="' + esc(t.uni[u] || '') + '" style="width:120px"> ' + esc(utm || '(unidad de receta)') + '</div>'; }).join('') + '</div>' +
     (t.provNuevo ? fichaProv(t.provNuevo) : '') +
     '<div class="espejo"><span class="tag">' + (rec ? 'Producto que ya tenemos' : 'Producto nuevo · leído de la factura') + '</span>' + frase +
@@ -342,7 +414,8 @@ function vCrear(){
 }
 function crearPedido(){
   var t = trabajo; var p = { gesto: 'crear', producto_id: t.p.producto_id, familia: t.familia.trim(), utm: t.utm };
-  if (t.corregir) { p.generico = t.generico; p.caracteristica = t.caracteristica; p.zonas = t.zonas; }
+  if (t.corregir) { p.generico = t.generico; p.caracteristica = t.caracteristica; }
+  if (t.corregir || JSON.stringify(t.zonas) !== JSON.stringify(t.p.zonas || [])) p.zonas = t.zonas;
   if (t.prov) p.rut_proveedor = t.prov; else p.proveedor_nuevo = provPayload(t.provNuevo);
   if (t.cod.trim()) p.codigo = t.cod.trim();
   gesto(p, function(j){ if (j.ok) { trabajo = null; ir('porcrear'); } });
@@ -351,9 +424,19 @@ function provPayload(o){ var x = {}; PROV_CAMPOS.forEach(function(k){ x[k[0]] = 
 function confirmarCodigo(){
   var t = trabajo; var uni = {}; Object.keys(t.uni).forEach(function(u){ uni[u] = Number(t.uni[u]); });
   var p = { gesto: 'codigo_si', rut_proveedor: t.c.rut_proveedor, codigo: t.c.codigo, unidades: uni };
-  if (t.rec) p.producto_id = t.rec; else { p.producto_id = idNuevo(); p.generico = t.generico; p.caracteristica = t.caracteristica; p.zonas = t.zonas; p.familia = t.familia.trim(); p.utm = t.utm; }
+  var rec = t.rec && IX.prod[t.rec];
+  if (rec) p.producto_id = rec.producto_id; else { p.producto_id = idNuevo(); p.generico = t.generico; p.caracteristica = t.caracteristica; p.zonas = t.zonas; p.familia = t.familia.trim(); p.utm = t.utm; }
   if (t.provNuevo) p.proveedor_nuevo = provPayload(t.provNuevo);
-  gesto(p, function(j){ if (j.ok) { trabajo = null; ir('porcrear'); } });
+  // F3: lo que se completó del producto elegido (zona, familia) va primero, como «corregir»; después el «Sí»; después los hermanos marcados
+  var corr = null;
+  if (rec) { var cz = JSON.stringify(t.zonas) !== JSON.stringify(rec.zonas || []) && t.zonas.length, cf = famRevisar(rec.familia) && t.familia.trim() && t.familia.trim() !== rec.familia;
+    if (cz || cf) { corr = { gesto: 'corregir', producto_id: rec.producto_id }; if (cz) corr.zonas = t.zonas; if (cf) corr.familia = t.familia.trim(); } }
+  var hs = (t.herm || []).filter(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; return t.hsel[k] && h.unidades.every(function(u){ return Number(uni[u]) > 0; }); });
+  var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir('porcrear'); return; }
+    var h = hs[i], u2 = {}; h.unidades.forEach(function(u){ u2[u] = uni[u]; });
+    gesto({ gesto: 'codigo_si', rut_proveedor: h.c.rut_proveedor, codigo: h.c.codigo, unidades: u2, producto_id: p.producto_id }, function(j){ if (j.ok) siguiente(i + 1); }); };
+  var si = function(){ gesto(p, function(j){ if (j.ok) siguiente(0); }); };
+  if (corr) gesto(corr, function(j){ if (j.ok) si(); }); else si();
 }
 function vProveedores(){
   var e = detalle && IX.prov[detalle];
@@ -484,7 +567,8 @@ function engancha(){
   on('[data-crearok]', 'onclick', crearPedido);
   on('[data-codok]', 'onclick', confirmarCodigo);
   on('#buscaP', 'oninput', function(ev){ trabajo.buscar = ev.target.value; var pos = ev.target.selectionStart; pinta(); var n = $('#buscaP'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
-  all('[data-rec]', function(e){ e.onclick = function(){ var p = IX.prod[e.dataset.rec]; trabajo.rec = p ? p.producto_id : null; if (p) trabajo.zonas = (p.zonas || []).slice(); pinta(); }; });
+  all('[data-rec]', function(e){ e.onclick = function(){ var p = IX.prod[e.dataset.rec]; trabajo.rec = p ? p.producto_id : null; if (p) { trabajo.zonas = (p.zonas || []).slice(); trabajo.familia = famRevisar(p.familia) ? '' : p.familia; } pinta(); }; });
+  all('[data-herm]', function(e){ e.onchange = function(){ if (e.checked) trabajo.hsel[e.dataset.herm] = 1; else delete trabajo.hsel[e.dataset.herm]; }; });
   all('[data-univ]', function(e){ e.onchange = function(){ trabajo.uni[e.dataset.univ] = Number(e.value) || null; pinta(); }; });
   all('[data-aprueba],[data-devuelve]', function(e){ e.onclick = function(){ var a = (e.dataset.aprueba || e.dataset.devuelve).split('|'); var p = { gesto: e.dataset.aprueba ? 'aprobar' : 'devolver', producto_id: a[0] };
     if (a[1]) { p.rut_proveedor = a[1]; p.codigo = a.slice(2).join('|'); } gesto(p); }; });
