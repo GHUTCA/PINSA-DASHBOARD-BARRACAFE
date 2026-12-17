@@ -11,6 +11,11 @@
   Archivo nuevo: no toca ninguna página viva (taller_productos, registro_movimientos, app_ale siguen como están).
   La pantalla nunca espera la red: muestra lo último guardado y refresca detrás. Cada gesto lleva su uid: reintentar no duplica.
   Estilo: el del mockup, NO aprobado; se alinea a LUZ · Sala · JL en el fine tuning.
+  v0.3.0 (17-dic · #126 · F5 · O14 · «fuera»): todo lo nuevo se muestra SÓLO si /diccionario/estado dice f5:true (la leva DICCIONARIO_F5_ON
+  del borde, que se enciende después del INCOLLA 126B). Con f5 apagado esta página es la v0.2.1: mismas vistas, mismos gestos, mismos textos.
+  Con f5: el aviso después de un «Sí» sigue la respuesta (conversion: entrada «Listo.» · propuesta_a_ale «Enviado a Ale para aprobar» ·
+  sin_cambio «Sin cambios.»); «Sin cuánto trae» en compras; «Ya existe X: ¿es el mismo?» al crear lo que llegó en factura (gesto es_ese);
+  «No es mercadería» (gestos fuera / adentro); Ale ve las propuestas de cuánto trae (aprobar / devolver).
 -->
 <style>
 :root{--bg:#F6F4EF;--card:#fff;--ink:#1F2329;--mute:#6b7280;--line:#e6e2d8;--gold:#E0A94A;--gold2:#8A5A12;--ok:#1f7a4d;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fff4d6;--bad:#b42318;--badbg:#fde8e6}
@@ -69,7 +74,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
   <nav id="nav"></nav>
   <div class="esp"></div>
   <span class="userchip" id="uchip"></span>
-  <span id="ver">diccionario v0.2.1</span>
+  <span id="ver">diccionario v0.3.0</span>
 </div></header>
 <main id="vista"><div class="blk muted">Cargando…</div></main>
 <div id="toast"></div>
@@ -77,7 +82,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
 <script>
 (function(){
 'use strict';
-var VER = 'diccionario v0.2.1';
+var VER = 'diccionario v0.3.0';
 var BORDE = 'https://pinsita-borde.alberto-agostini.workers.dev';
 var ZONAS = { BKS: ['Barra', 'Cocina', 'Cocina central'], PINSA: ['Barra Café', 'Barra 2', 'Cocina'], EXO: ['Barra', 'Cocina'] };
 var UTMS = ['Gr', 'CC', 'Unidad'];
@@ -89,6 +94,8 @@ var MENU = {
   ale: [['aprobar', 'Por aprobar']],
   bodega: [['ingreso', 'Ingreso de proveedor']]
 };
+/* v0.3.0: las vistas nuevas de compras, sólo con F5 */
+function menuDe(pf){ var m = MENU[pf] || []; return pf === 'compras' && F5() ? m.concat([['sincuanto', 'Sin cuánto trae'], ['fuera', 'No es mercadería']]) : m; }
 var NOMBRE_PERFIL = { chef: 'Chef · pide', compras: 'Compras · crea', ale: 'Aprueba', bodega: 'Bodega · recibe' };
 var ERRORES = {
   ya_existe: 'Ya lo tenemos en el Diccionario.', falta: 'Falta: ', ficha_incompleta: 'La ficha del proveedor está incompleta: ',
@@ -99,7 +106,12 @@ var ERRORES = {
   perfil_no_autorizado: 'Tu acceso no permite este paso.', ruta_apagada: 'El Diccionario nuevo todavía no está encendido para ti.',
   diccionario_sin_esquema: 'Falta la base del Diccionario nuevo en Postgres (el INCOLLA del 16-dic).', pg_no_responde: 'Postgres no responde: reintenta en un momento.',
   dato_rechazado: 'Postgres no aceptó ese dato (muy largo o fuera de regla): corrígelo, reintentar igual no sirve.',
-  rut_distinto:'El RUT de la ficha no es el de la factura.', unidades_invalidas: 'Cuánto trae: sólo números mayores que cero.'
+  rut_distinto:'El RUT de la ficha no es el de la factura.', unidades_invalidas: 'Cuánto trae: sólo números mayores que cero.',
+  // v0.3.0 · F5 · O14 · «fuera» (sólo llegan con la leva F5 del borde encendida)
+  inactivo_por_es_ese: 'Ese producto se apagó con «Sí, es ese»: lo reactiva Ale, no se enciende desde aquí.', f5_apagado: 'Esta función todavía no está encendida.',
+  codigo_no_es_del_pedido: 'Ese código ya no es de este producto: refresca.', producto_no_activo: 'El producto elegido ya no está activo: refresca.',
+  mismo_producto: 'Es el mismo producto.', desde_falta: 'Falta de qué producto viene el código.', codigo_no_fuera: 'Ese código ya no está en «No es mercadería»: refresca.',
+  codigo_desconocido: 'Ese código no llegó en ninguna factura.', codigo_falta: 'Falta el código o el RUT.'
 };
 
 var $ = function(s){ return document.querySelector(s); };
@@ -121,7 +133,9 @@ function locDeFirma(t){
 function huella(s){ var h = 0; s = String(s || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 
 /* ═══ el estado: lo último guardado primero, la red detrás ═══ */
-var S = { productos: [], codigos: [], proveedores: [], lineas: [], perfiles: [], leido_ts: null };
+var S = { productos: [], codigos: [], proveedores: [], lineas: [], perfiles: [], leido_ts: null, f5: false };
+/* v0.3.0: lo nuevo (F5, O14, «fuera») sólo si el borde dice f5:true. Si el campo falta o es otra cosa, es la v0.2.1 */
+function F5(){ return S.f5 === true; }
 var IX = {};
 var perfil = null, vista = null, detalle = null, trabajo = null, borrador = null, emp = 'BKS', ESTADO_RED = '', PEND = [];
 var F = { q: '', fam: '', est: '', sel: {} }, PC = { q: '' };
@@ -151,10 +165,11 @@ function leer(){
   return api('/diccionario/estado').then(function(j){
     if (sesionVencida(j)) { toast('Tu sesión venció: vuelve a entrar con tu PIN.'); setTimeout(function(){ PinsitaAuth.logout(); }, 1500); return; }
     if (!j.ok) { ESTADO_RED = j.error || 'error'; pinta(); return; }
-    S = { productos: j.productos || [], codigos: j.codigos || [], proveedores: j.proveedores || [], lineas: j.lineas || [], perfiles: j.perfiles || [], leido_ts: j.leido_ts };
+    S = { productos: j.productos || [], codigos: j.codigos || [], proveedores: j.proveedores || [], lineas: j.lineas || [], perfiles: j.perfiles || [], leido_ts: j.leido_ts, f5: j.f5 === true };
     S.lineas.forEach(function(l){ l.fecha_emision = String(l.fecha_emision || '').slice(0, 10); });   // una fecha de factura es un día, no una hora
     ESTADO_RED = ''; indexa(); guarda();
     if (!perfil || S.perfiles.indexOf(perfil) < 0) { perfil = S.perfiles[0] || null; vista = perfil ? MENU[perfil][0][0] : null; }
+    if (vista && perfil && !menuDe(perfil).some(function(m){ return m[0] === vista; }) && ['crear', 'ficha'].indexOf(vista) < 0) vista = MENU[perfil][0][0];   // F5 se apagó: la vista nueva ya no está
     pinta();
   }).catch(function(){ ESTADO_RED = 'sin_red'; pinta(); });
 }
@@ -170,13 +185,21 @@ function gesto(p, alFin){
     PEND = PEND.filter(function(x){ return x.uid !== p.uid; }); guarda();
     if (sesionVencida(j)) { toast('Tu sesión venció: vuelve a entrar con tu PIN.'); return; }
     if (!j.ok) { toast(textoError(j), 6000); if (alFin) alFin(j); return j; }
-    toast(j.ya ? 'Ya estaba registrado.' : 'Listo.'); if (alFin) alFin(j); leer(); return j;
+    toast(j.ya ? 'Ya estaba registrado.' : textoOk(j)); if (alFin) alFin(j); leer(); return j;
   }).catch(function(){
     if (!PEND.some(function(x){ return x.uid === p.uid; })) PEND.push(p); guarda();
     toast('Sin red: quedó pendiente, se reintenta solo.', 5000); pinta();
   });
 }
 function reintenta(){ var xs = PEND.slice(); xs.forEach(function(p){ gesto(p); }); }
+/* v0.3.0 · F5: lo que dice el aviso después de un gesto bueno. Sin «conversion» (borde con F5 apagada) es el «Listo.» de siempre */
+function textoOk(j){
+  var t = j.conversion === 'propuesta_a_ale' ? 'Enviado a Ale para aprobar.' + (j.propuesta_reemplazada === true ? ' Reemplaza la propuesta que estaba pendiente.' : '')
+    : j.conversion === 'sin_cambio' ? 'Sin cambios.' + (j.unidades_propuestas ? ' Sigue pendiente la propuesta a Ale.' : '')
+    : 'Listo.';
+  if (j.gesto === 'es_ese' && Number(j.desde_codigos_restantes) > 0) t += ' «' + (IX.prod[j.desde] ? nombreDe(IX.prod[j.desde]) : j.desde) + '» sigue por crear con ' + j.desde_codigos_restantes + (Number(j.desde_codigos_restantes) === 1 ? ' código.' : ' códigos.');
+  return t;
+}
 function textoError(j){
   var t = ERRORES[j.error] || ('No se pudo (' + (j.error || 'error') + ').');
   if (j.falta) t += [].concat(j.falta).map(function(x){ var c = PROV_CAMPOS.filter(function(k){ return k[0] === x; })[0]; return c ? c[1] : x; }).join(', ');
@@ -206,7 +229,26 @@ function famTxt(f){ return !f ? '<span class="revisar">sin familia</span>' : /^\
 function tagEstado(p){ var e = p.estado; return e === 'activo' ? '<span class="badge ok">activo</span>' : e === 'por_aprobar' ? '<span class="badge warn">por aprobar</span>' : e === 'pedido' ? '<span class="badge warn">pedido</span>' : e === 'devuelto' ? '<span class="badge bad">devuelto</span>' : '<span class="badge off">inactivo</span>'; }
 function porAprobar(){ var out = [];
   S.productos.forEach(function(p){ if (p.estado === 'por_aprobar') out.push({ p: p }); else (IX.codsDe[p.producto_id] || []).forEach(function(c){ if (c.estado === 'por_aprobar') out.push({ p: p, c: c }); }); });
+  // v0.3.0 · F5: la conversión que compras confirmó y se fue más del 15%: el legame queda aprobado, Ale decide el «cuánto trae»
+  if (F5()) S.productos.forEach(function(p){ (IX.codsDe[p.producto_id] || []).forEach(function(c){ if (c.estado === 'aprobado' && c.unidades_propuestas && typeof c.unidades_propuestas === 'object') out.push({ p: p, c: c, prop: true }); }); });
   return out; }
+/* v0.3.0 · F5 · «Sin cuánto trae»: códigos aprobados de un producto activo, con facturas, y alguna unidad de factura sin su número */
+function sinCuanto(){
+  if (!F5()) return [];
+  return S.codigos.filter(function(c){ var p = c.estado === 'aprobado' && IX.prod[c.producto_id]; if (!p || p.estado !== 'activo') return false;
+    var ls = IX.lin[c.rut_proveedor + '|' + c.codigo] || []; var us = c.unidades || {};
+    return ls.length && ls.some(function(l){ return !(Number(us[l.unidad]) > 0); }); });
+}
+/* v0.3.0 · O14 · los productos ACTIVOS que el nombre de un nacido en factura ya contiene (el genérico más largo conocido, como O12,
+   y todas sus características dichas en el nombre). No liga solo: compras dice «Sí, es ese» o «No, es otro» (vertice 17:59) */
+function yaExisten(p){
+  if (!F5() || !esDeFactura(p) || p.estado !== 'pedido') return [];
+  var lee = leerNombre(p.generico, p.generico); if (!lee.generico) return [];
+  var N = normN(p.generico);
+  return S.productos.filter(function(q){ return q.estado === 'activo' && q.generico === lee.generico && q.producto_id !== p.producto_id &&
+    Object.keys(q.caracteristica || {}).every(function(k){ var v = q.caracteristica[k]; return !v || aparece(v, N); }); })
+    .sort(function(a, b){ return Object.keys(b.caracteristica || {}).length - Object.keys(a.caracteristica || {}).length || (nombreDe(a) < nombreDe(b) ? -1 : 1); }).slice(0, 5);
+}
 function porCrear(){
   var ps = S.productos.filter(function(p){ return p.estado === 'pedido' || p.estado === 'devuelto'; });
   var cs = S.codigos.filter(function(c){ return c.estado === 'sin_producto'; });
@@ -253,13 +295,14 @@ function pinta(){
     : (perfil ? '<span class="muted" style="color:#cfd4dc">' + esc(NOMBRE_PERFIL[perfil]) + '</span>' : '');
   $('#emp').innerHTML = Object.keys(ZONAS).map(function(e){ return '<button class="' + (e === emp ? 'on' : '') + '" data-emp="' + e + '">' + e + '</button>'; }).join('');
   var pc = porCrear(), cnt = { porcrear: pc.ps.length + pc.cs.length, aprobar: porAprobar().length };
-  $('#nav').innerHTML = perfil ? MENU[perfil].map(function(m){ var on = vista === m[0] || (vista === 'ficha' && m[0] === 'productos') || (vista === 'crear' && m[0] === 'porcrear');
+  $('#nav').innerHTML = perfil ? menuDe(perfil).map(function(m){ var on = vista === m[0] || (vista === 'ficha' && m[0] === 'productos') || (vista === 'crear' && m[0] === ((trabajo && trabajo.volver) || 'porcrear'));
     return '<button class="' + (on ? 'on' : '') + '" data-v="' + m[0] + '">' + esc(m[1]) + (cnt[m[0]] ? '<span class="cnt">' + cnt[m[0]] + '</span>' : '') + '</button>'; }).join('') : '';
   var cab = '';
   if (ESTADO_RED === 'sin_red') cab = '<div class="aviso">Sin conexión: ves lo último guardado' + (S.leido_ts ? ' (' + esc(new Date(S.leido_ts).toLocaleString('es-CL')) + ')' : '') + '. <button class="btn sm ghost" data-leer>Reintentar</button></div>';
   else if (ESTADO_RED && ESTADO_RED !== 'leyendo') cab = '<div class="aviso bad">' + esc(ERRORES[ESTADO_RED] || ('El borde respondió: ' + ESTADO_RED)) + ' <button class="btn sm ghost" data-leer>Reintentar</button></div>';
   if (PEND.length) cab += '<div class="aviso">' + PEND.length + ' gesto(s) pendientes de enviar. <button class="btn sm ghost" data-reintenta>Enviar ahora</button></div>';
   var V = { pedir: vPedir, pedidos: vPedidos, porcrear: vPorCrear, crear: vCrear, productos: vProductos, ficha: vFicha, proveedores: vProveedores, aprobar: vAprobar, ingreso: vIngreso };
+  if (F5()) { V.sincuanto = vSinCuanto; V.fuera = vFuera; }
   if (!perfil) { $('#vista').innerHTML = cab + (ESTADO_RED === 'leyendo' && !S.leido_ts ? '<div class="blk muted">Cargando el Diccionario…</div>' : '<div class="blk muted">Tu acceso no tiene un perfil en el Diccionario.</div>'); engancha(); return; }
   $('#vista').innerHTML = cab + (V[vista] || V[MENU[perfil][0][0]])(); engancha();
 }
@@ -318,7 +361,8 @@ function vPorCrear(){
     cs.slice(0, 150).map(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0];
       var gg = gk(c);
       return '<div class="item" data-crearc="' + esc(c.rut_proveedor + '|' + c.codigo) + '"><span class="ico">📄</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span>' + (gg.n ? ' · <b>$ ' + fmt(gg.g) + '</b> en ' + gg.n + (gg.n === 1 ? ' factura' : ' facturas') : '') + (l ? ' · última N° ' + esc(l.folio) + ' del ' + esc(l.fecha_emision) + ' · ' + esc(l.cantidad) + ' ' + esc(l.unidad) : '') +
-        (c.origen === 'recepcion' ? ' · <b style="color:var(--bad)">frenado en la recepción</b>' : c.origen === 'devuelto' ? ' · <b style="color:var(--bad)">devuelto por Ale</b>' : '') + '</div></div><span class="btn sm primary">¿Qué es?</span></div>'; }).join('') +
+        (c.origen === 'recepcion' ? ' · <b style="color:var(--bad)">frenado en la recepción</b>' : c.origen === 'devuelto' ? ' · <b style="color:var(--bad)">devuelto por Ale</b>' : '') + '</div></div>' +
+        (F5() ? '<span class="btn sm ghost" data-fuera="' + esc(c.rut_proveedor + '|' + c.codigo) + '">No es mercadería</span>' : '') + '<span class="btn sm primary">¿Qué es?</span></div>'; }).join('') +
     (cs.length > 150 ? '<div class="muted">… y ' + (cs.length - 150) + ' más: busca para acotar.</div>' : '') +
     (!pc.ps.length && !pc.cs.length ? '<div class="blk muted">Nada por crear.</div>' : '');
 }
@@ -329,10 +373,18 @@ function abrirPedido(id){
   // O12 (banco 52ec3f81): el propio nombre de la factura no cuenta como genérico conocido: se busca entre los OTROS
   var lee = esDeFactura(p) ? leerNombre(p.generico, p.generico) : null, f = esDeFactura(p);
   trabajo = { tipo: 'pedido', p: p, generico: lee && lee.generico ? lee.generico : p.generico, caracteristica: Object.assign({}, lee && lee.generico ? lee.caracteristica : (p.caracteristica || {})),
-    zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: f ? prov0 : '', provNuevo: null, cod: f && c0 ? c0.codigo : '', corregir: !!(lee && lee.generico) };
+    zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: f ? prov0 : '', provNuevo: null, cod: f && c0 ? c0.codigo : '', corregir: !!(lee && lee.generico),
+    yaEx: yaExisten(p).map(function(q){ return q.producto_id; }), otro: false };
   ir('crear');
 }
-function abrirCodigo(k){
+/* v0.3.0 · O14 · «Sí, es ese»: el código del nacido en factura va al producto que ya existe. Abre la misma confirmación «¿Es X, 1 CAJA = …?»
+   con el producto ya elegido; el gesto es es_ese (desde = el «pedido»). */
+function abrirEsEse(pid, qid){
+  var p = IX.prod[pid], q = IX.prod[qid]; if (!p || !q) return;
+  var c0 = (IX.codsDe[p.producto_id] || []).filter(function(c){ return c.estado === 'con_producto'; })[0]; if (!c0) { toast('Ese producto ya no tiene un código para mover: refresca.'); return; }
+  abrirCodigo(c0.rut_proveedor + '|' + c0.codigo, { rec: q.producto_id, esEse: p.producto_id, volver: 'porcrear' });
+}
+function abrirCodigo(k, fijo){
   var c = IX.cod[k]; if (!c) return;
   var ls = lineasDe(c.rut_proveedor, c.codigo); var l = ls[0] || { nombre: c.nombre_factura || c.codigo, unidad: '(vacía)', folio: '—', fecha_emision: '—', cantidad: '', precio_unitario: 0, razon_emisor: '' };
   var us = {}; (ls.length ? ls : [l]).forEach(function(y){ if (!(y.unidad in us)) us[y.unidad] = Number((c.unidades || {})[y.unidad]) || propone(y) || null; });
@@ -346,6 +398,10 @@ function abrirCodigo(k){
   // sin un genérico conocido en el nombre, «qué es» se propone con su primera palabra (CAMARON): se corrige si no es
   trabajo = { tipo: 'codigo', c: c, l: l, rec: null, generico: lee.generico || lee.palabra, caracteristica: lee.caracteristica, zonas: [], familia: fam0, utm: utm0, corregir: false, buscar: lee.generico || lee.palabra,
     provNuevo: provExiste ? null : { razon_social: l.razon_emisor || '', rut_proveedor: c.rut_proveedor }, uni: us, herm: herm, hsel: sel };
+  // v0.3.0 · F5 («Sin cuánto trae») y O14 («Sí, es ese»): el producto ya está elegido, no se busca y no hay hermanos
+  if (fijo && IX.prod[fijo.rec]) { var r0 = IX.prod[fijo.rec];
+    trabajo.rec = r0.producto_id; trabajo.fijo = true; trabajo.esEse = fijo.esEse || null; trabajo.volver = fijo.volver || 'porcrear'; trabajo.herm = []; trabajo.hsel = {};
+    trabajo.zonas = (r0.zonas || []).slice(); trabajo.familia = famRevisar(r0.familia) ? '' : r0.familia; }
   ir('crear');
 }
 function fichaProv(o){ return '<div class="blk"><h4><span class="n">!</span>Ficha del proveedor nuevo · todo obligatorio</h4><div class="ficha">' +
@@ -358,8 +414,16 @@ function selFamUtm(t){
 }
 function vCrear(){
   var t = trabajo; if (!t) return vPorCrear();
-  var atras = '<button class="btn sm ghost" data-v="porcrear">← Por crear</button>';
+  var atras = t.volver === 'sincuanto' ? '<button class="btn sm ghost" data-v="sincuanto">← Sin cuánto trae</button>' : '<button class="btn sm ghost" data-v="porcrear">← Por crear</button>';
   if (t.tipo === 'pedido') {
+    var yaEx = (t.yaEx || []).map(function(id){ return IX.prod[id]; }).filter(function(q){ return q && q.estado === 'activo'; });
+    if (F5() && yaEx.length && !t.otro && t.p.estado === 'pedido') {
+      return atras + '<div class="q0" style="margin-top:12px">Crear lo que llegó en factura</div>' +
+        '<div class="fact" style="margin-bottom:14px"><div class="t">Llegó en factura · ' + esc(codigosTxt(t.p, 1)) + '</div><b>' + esc(t.p.generico) + '</b></div>' +
+        yaEx.map(function(q){ return '<div class="semaf warn"><b class="big">Ya existe ' + esc(nombreDe(q)) + ': ¿es el mismo?</b>' + famTxt(q.familia) + ' · para ' + esc(zonasTxt(q)) + ' · ' + esc(codigosTxt(q, 2)) +
+          '<div class="fila" style="margin-top:10px"><div class="esp"></div><button class="btn primary" data-esese="' + esc(q.producto_id) + '">Sí, es ese</button></div></div>'; }).join('') +
+        '<div class="fila" style="margin-top:12px"><span class="muted">Si no es ninguno, se crea como producto nuevo.</span><div class="esp"></div><button class="btn" data-esotro>No, es otro</button></div>';
+    }
     var falta = [].concat(t.generico.trim() ? [] : ['qué es'], t.zonas.length ? [] : ['para dónde'], t.familia.trim() ? [] : ['familia'], t.utm ? [] : ['unidad de receta'],
       t.prov ? [] : t.provNuevo ? provFalta(t.provNuevo).map(function(x){ return 'proveedor: ' + x; }) : ['a quién se compra']);
     var ok = !falta.length;
@@ -397,12 +461,13 @@ function vCrear(){
   var hermTxt = !herm.length ? '' : '<div class="blk"><h4>Otros códigos de ' + esc(provNombre(t.c.rut_proveedor)) + ' con el mismo nombre</h4><div class="muted">Márcalos si son el mismo producto: se ligan con este «Sí».</div>' +
     herm.map(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; var puede = h.unidades.every(function(u){ return Number(t.uni[u]) > 0; });
       return '<div class="fila" style="margin-top:6px"><input type="checkbox" data-herm="' + esc(k) + '" ' + (t.hsel[k] && puede ? 'checked' : '') + (puede ? '' : ' disabled') + '> <div><b>' + esc(h.nombre) + '</b><div class="muted mono">' + esc(h.c.codigo) + (puede ? '' : ' · llega en ' + esc(h.unidades.join(', ')) + ': confírmalo aparte') + '</div></div></div>'; }).join('') + '</div>';
-  return atras + '<div class="q0" style="margin-top:12px">¿Qué es esto?</div>' +
+  return atras + '<div class="q0" style="margin-top:12px">' + (t.esEse ? 'Sí, es ese' : t.fijo ? '¿Cuánto trae?' : '¿Qué es esto?') + '</div>' +
     '<div class="fact" style="margin-bottom:14px"><div class="t">Así llegó · factura N° ' + esc(t.l.folio) + ' del ' + esc(t.l.fecha_emision) + '</div><b>' + esc(t.l.nombre) + '</b><div class="muted">' + esc(provNombre(t.c.rut_proveedor)) + ' · código <span class="mono">' + esc(t.c.codigo) + '</span> · ' + esc(t.l.cantidad) + ' ' + esc(t.l.unidad) + (t.l.precio_unitario ? ' a $ ' + fmt(t.l.precio_unitario) : '') + '</div></div>' +
     (t.provNuevo ? '<div class="semaf warn" style="margin:0 0 14px"><b class="big">Proveedor nuevo</b>' + esc(t.provNuevo.razon_social || provNombre(t.c.rut_proveedor)) + ': lo leímos de la factura. Completa su ficha abajo: sin ficha completa no se crea.</div>' : '') +
+    (t.fijo ? (t.esEse && IX.prod[t.esEse] ? '<div class="muted" style="margin-bottom:8px">El código deja «' + esc(nombreDe(IX.prod[t.esEse])) + '» y pasa a este producto.</div>' : '') :
     '<div class="blk"><label style="margin-top:0">¿Es un producto que ya tenemos?</label><input id="buscaP" value="' + esc(t.buscar || '') + '" placeholder="Busca por nombre" style="width:100%">' +
     '<div style="margin-top:8px">' + cand.map(function(p){ return '<div class="item' + (t.rec === p.producto_id ? ' on' : '') + '" data-rec="' + esc(p.producto_id) + '" style="' + (t.rec === p.producto_id ? 'outline:2px solid var(--ok)' : '') + '"><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b> ' + (p.estado !== 'activo' ? tagEstado(p) : '') + '<div class="muted">' + esc(codigosTxt(p, 2)) + '</div></div>' + (t.rec === p.producto_id ? '<span class="badge ok">elegido</span>' : '') + '</div>'; }).join('') +
-    '<span class="chip ' + (!t.rec ? 'on' : '') + '" data-rec="">Es uno nuevo</span></div></div>' +
+    '<span class="chip ' + (!t.rec ? 'on' : '') + '" data-rec="">Es uno nuevo</span></div></div>') +
     ficha +
     (nuevo ? '<div class="blk">' + chipsQue(t) + '<label>Para dónde</label>' + chipsZona(t) + selFamUtm(t) + '</div>' : '') +
     hermTxt +
@@ -426,6 +491,7 @@ function provPayload(o){ var x = {}; PROV_CAMPOS.forEach(function(k){ x[k[0]] = 
 function confirmarCodigo(){
   var t = trabajo; var uni = {}; Object.keys(t.uni).forEach(function(u){ uni[u] = Number(t.uni[u]); });
   var p = { gesto: 'codigo_si', rut_proveedor: t.c.rut_proveedor, codigo: t.c.codigo, unidades: uni };
+  if (F5() && t.esEse && t.rec) { p.gesto = 'es_ese'; p.desde = t.esEse; }   // v0.3.0 · O14
   var rec = t.rec && IX.prod[t.rec];
   if (rec) p.producto_id = rec.producto_id; else { p.producto_id = idNuevo(); p.generico = t.generico; p.caracteristica = t.caracteristica; p.zonas = t.zonas; p.familia = t.familia.trim(); p.utm = t.utm; }
   if (t.provNuevo) p.proveedor_nuevo = provPayload(t.provNuevo);
@@ -435,10 +501,13 @@ function confirmarCodigo(){
     if (cz || cf) { corr = { gesto: 'corregir', producto_id: rec.producto_id }; if (cz) corr.zonas = t.zonas; if (cf) corr.familia = t.familia.trim(); } }
   // D5 (banco 52ec3f81): un gemello que otro ligó mientras tanto no sale, aunque haya quedado marcado (la vista ya lo escondía)
   var hs = (t.herm || []).filter(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; var x = IX.cod[k]; return t.hsel[k] && x && x.estado === 'sin_producto' && h.unidades.every(function(u){ return Number(uni[u]) > 0; }); });
-  var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir('porcrear'); return; }
+  // v0.3.0 · F5: en una cadena (el «Sí» y sus hermanos) el último aviso no tapa lo que se fue a Ale
+  var aAle = 0, cuenta = function(j){ if (j && j.ok && !j.ya && j.conversion === 'propuesta_a_ale') aAle++; };
+  var volver = t.volver || 'porcrear';
+  var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir(volver); if (hs.length && aAle) toast('Listo. ' + aAle + (aAle === 1 ? ' se fue' : ' se fueron') + ' a Ale para aprobar.', 5000); return; }
     var h = hs[i], u2 = {}; h.unidades.forEach(function(u){ u2[u] = uni[u]; });
-    gesto({ gesto: 'codigo_si', rut_proveedor: h.c.rut_proveedor, codigo: h.c.codigo, unidades: u2, producto_id: p.producto_id }, function(j){ if (j.ok) siguiente(i + 1); }); };
-  var si = function(){ gesto(p, function(j){ if (j.ok) siguiente(0); }); };
+    gesto({ gesto: 'codigo_si', rut_proveedor: h.c.rut_proveedor, codigo: h.c.codigo, unidades: u2, producto_id: p.producto_id }, function(j){ cuenta(j); if (j.ok) siguiente(i + 1); }); };
+  var si = function(){ gesto(p, function(j){ cuenta(j); if (j.ok) siguiente(0); }); };
   if (corr) gesto(corr, function(j){ if (j.ok) si(); }); else si();
 }
 function vProveedores(){
@@ -455,7 +524,8 @@ function vProveedores(){
 function vAprobar(){
   var xs = porAprobar();
   return '<div class="q0">Por aprobar</div><div class="q0sub">' + (xs.length ? (xs.length === 1 ? 'Tienes 1 cosa por aprobar.' : 'Tienes ' + xs.length + ' cosas por aprobar.') : 'Nada por aprobar.') + ' (En app_ale llega con el colibrí rojo, después de la entrega del jueves.)</div>' +
-    xs.map(function(x){ var p = x.p, c = x.c, ps = preciosDe(p), v = ps.map(function(y){ return y.putm; }), ult = ps[0];
+    xs.map(function(x){ if (x.prop) return cartaPropuesta(x.p, x.c);
+      var p = x.p, c = x.c, ps = preciosDe(p), v = ps.map(function(y){ return y.putm; }), ult = ps[0];
       var tit = c ? 'Código nuevo de ' + esc(provNombre(c.rut_proveedor)) + ': el precio no cuadra' : 'Producto nuevo';
       var mn = v.length ? Math.min.apply(null, v) : 0, mx = v.length ? Math.max.apply(null, v) : 0;
       return '<div class="blk"><div class="fila"><span class="badge warn">' + tit + '</span><div class="esp"></div><span class="muted">lo pidió ' + esc(p.pidio || '—') + '</span></div>' +
@@ -464,6 +534,39 @@ function vAprobar(){
         '<div class="kpi"><span>Entre sus códigos</span><b>' + (v.length > 1 ? fmt2(mn) + ' – ' + fmt2(mx) : '—') + '</b><small>' + (v.length > 1 ? ((mx - mn) / mn <= 0.15 ? '✓ coinciden' : '⚠ no coinciden') : 'un solo precio') + '</small></div></div>' +
         '<div class="fila"><button class="btn ghost sm" data-ficha="' + esc(p.producto_id) + '">Ver ficha</button><div class="esp"></div><button class="btn ghost" data-devuelve="' + esc(p.producto_id + '|' + (c ? c.rut_proveedor + '|' + c.codigo : '')) + '">Devolver a compras</button>' +
         '<button class="btn primary" data-aprueba="' + esc(p.producto_id + '|' + (c ? c.rut_proveedor + '|' + c.codigo : '')) + '">Aprobar</button></div></div>'; }).join('');
+}
+
+/* v0.3.0 · F5 · la propuesta de cuánto trae: la de hoy y la nueva, con el precio por unidad de receta de la última factura en cada una */
+function cartaPropuesta(p, c){
+  var us = c.unidades || {}, pr = c.unidades_propuestas || {}, l = lineasDe(c.rut_proveedor, c.codigo)[0];
+  var putm = function(m){ var f = l ? Number(m[l.unidad]) : 0; return f > 0 && l.precio_unitario > 0 ? '$ ' + fmt2(l.precio_unitario / f) + ' / ' + esc(p.utm || '') : '—'; };
+  var txt = function(m){ var ks = Object.keys(m); return ks.length ? ks.map(function(k){ return unidadTxt(k, m[k], p.utm); }).join(' · ') : 'sin cuánto trae'; };
+  var ps = preciosDe(p, true).filter(function(y){ return !(y.l.rut_proveedor === c.rut_proveedor && y.l.codigo === c.codigo); }), otro = ps[0];
+  var k = esc(p.producto_id + '|' + c.rut_proveedor + '|' + c.codigo);
+  return '<div class="blk"><div class="fila"><span class="badge warn">Cuánto trae · propuesta de compras</span><div class="esp"></div><span class="muted">' + esc(c.quien || '') + '</span></div>' +
+    '<div class="nombre" style="margin:8px 0 4px">' + esc(nombreDe(p)) + '</div><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · ' + esc(c.nombre_factura || c.codigo) + ' · <span class="mono">' + esc(c.codigo) + '</span></div>' +
+    '<div class="kpis"><div class="kpi"><span>Hoy</span><b>' + txt(us) + '</b><small>' + putm(us) + (l ? ' · factura N° ' + esc(l.folio) : '') + '</small></div>' +
+    '<div class="kpi"><span>Propone compras</span><b>' + txt(pr) + '</b><small>' + putm(pr) + '</small></div>' +
+    '<div class="kpi"><span>Otro código del producto</span><b>' + (otro ? '$ ' + fmt2(otro.putm) : '—') + '</b><small>' + (otro ? 'por ' + esc(p.utm) + ' · ' + esc(provNombre(otro.l.rut_proveedor)) + ', ' + esc(otro.l.fecha_emision) : 'no hay con qué comparar') + '</small></div></div>' +
+    '<div class="muted">Se fue más del 15% del precio de referencia. El código sigue aprobado: sólo decides cuánto trae.</div>' +
+    '<div class="fila" style="margin-top:8px"><button class="btn ghost sm" data-ficha="' + esc(p.producto_id) + '">Ver ficha</button><div class="esp"></div><button class="btn ghost" data-devuelve="' + k + '">No, dejar como estaba</button>' +
+    '<button class="btn primary" data-aprueba="' + k + '">Aprobar la propuesta</button></div></div>';
+}
+/* v0.3.0 · F5 · «Sin cuánto trae» (compras): abre el «¿Es X, 1 CAJA = …?» con el producto ya elegido */
+function vSinCuanto(){
+  var xs = sinCuanto().map(function(c){ return { c: c, g: gastoDe(c.rut_proveedor, c.codigo) }; }).sort(function(a, b){ return b.g.g - a.g.g || b.g.n - a.g.n; });
+  return '<div class="q0">Sin cuánto trae</div><div class="q0sub">Códigos ya ligados a su producto, pero sin el número de cada unidad de la factura: sin él no se sabe cuánto entra ni cuánto cuesta para la receta. Primero los de más gasto.</div>' +
+    (xs.length ? xs.slice(0, 200).map(function(x){ var c = x.c, p = IX.prod[c.producto_id], l = lineasDe(c.rut_proveedor, c.codigo)[0]; var us = {}; lineasDe(c.rut_proveedor, c.codigo).forEach(function(y){ if (!(Number((c.unidades || {})[y.unidad]) > 0)) us[y.unidad] = 1; });
+      return '<div class="item" data-sincu="' + esc(c.rut_proveedor + '|' + c.codigo) + '"><span class="ico">📦</span><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · ' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + ' · <span class="mono">' + esc(c.codigo) + '</span> · falta ' + esc(Object.keys(us).join(', ')) +
+        (x.g.n ? ' · $ ' + fmt(x.g.g) + ' en ' + x.g.n + (x.g.n === 1 ? ' factura' : ' facturas') : '') + (c.unidades_propuestas ? ' · <b style="color:var(--warn)">propuesta enviada a Ale</b>' : '') + '</div></div><span class="btn sm primary">Cuánto trae</span></div>'; }).join('') +
+      (xs.length > 200 ? '<div class="muted">… y ' + (xs.length - 200) + ' más.</div>' : '') : '<div class="blk muted">Todos los códigos tienen su cuánto trae.</div>');
+}
+/* v0.3.0 · «No es mercadería» (compras): flete, logística… no son productos. Se puede devolver a «Por crear» */
+function vFuera(){
+  var xs = S.codigos.filter(function(c){ return c.estado === 'fuera'; });
+  return '<div class="q0">No es mercadería</div><div class="q0sub">Códigos de factura que no son productos (flete, logística, servicios). No aparecen en «Por crear» y la bodega no los recibe como stock.</div>' +
+    (xs.length ? xs.map(function(c){ var l = lineasDe(c.rut_proveedor, c.codigo)[0]; return '<div class="item"><span class="ico">🚚</span><div style="flex:1"><b>' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span> · ' + esc(c.quien || '') + '</div></div><button class="btn sm ghost" data-adentro="' + esc(c.rut_proveedor + '|' + c.codigo) + '">Devolver a Por crear</button></div>'; }).join('')
+      : '<div class="blk muted">Nada marcado como «No es mercadería».</div>');
 }
 
 /* ---------- Lista y ficha ---------- */
@@ -506,7 +609,7 @@ function vFicha(){
       '<div class="blk"><h4>Cada factura</h4><table><thead><tr><th>Fecha</th><th>Factura</th><th class="ocultar-movil">Código</th><th class="num">Cantidad</th><th class="num">$ / ' + esc(u) + '</th></tr></thead><tbody>' +
       ps.map(function(x){ return '<tr><td>' + esc(x.l.fecha_emision) + '</td><td>' + esc(provNombre(x.l.rut_proveedor)) + ' <b>N° ' + esc(x.l.folio) + '</b></td><td class="mono ocultar-movil">' + esc(x.l.codigo) + '</td><td class="num">' + esc(x.l.cantidad) + ' ' + esc(x.l.unidad) + '</td><td class="num">$ ' + fmt2(x.putm) + '</td></tr>'; }).join('') + '</tbody></table></div>';
   }
-  var codTxt = cods.length ? '<div class="blk"><h4>Sus códigos</h4><table><tbody>' + cods.map(function(c){ var us = c.unidades || {}; return '<tr><td>' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span><div class="muted">' + (Object.keys(us).length ? Object.keys(us).map(function(k){ return unidadTxt(k, us[k], u); }).join(' · ') : 'cuánto trae: ?') + '</div></td><td class="num">' + (c.estado === 'aprobado' ? '<span class="badge ok">aprobado</span>' : '<span class="badge warn">' + esc(c.estado.replace('_', ' ')) + '</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '';
+  var codTxt = cods.length ? '<div class="blk"><h4>Sus códigos</h4><table><tbody>' + cods.map(function(c){ var us = c.unidades || {}; return '<tr><td>' + esc(provNombre(c.rut_proveedor)) + ' · <span class="mono">' + esc(c.codigo) + '</span><div class="muted">' + (Object.keys(us).length ? Object.keys(us).map(function(k){ return unidadTxt(k, us[k], u); }).join(' · ') : 'cuánto trae: ?') + (F5() && c.unidades_propuestas ? ' · <b style="color:var(--warn)">propuesta a Ale: ' + Object.keys(c.unidades_propuestas).map(function(k){ return unidadTxt(k, c.unidades_propuestas[k], u); }).join(' · ') + '</b>' : '') + '</div></td><td class="num">' + (c.estado === 'aprobado' ? '<span class="badge ok">aprobado</span>' : '<span class="badge warn">' + esc(c.estado.replace('_', ' ')) + '</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '';
   var puedeCorregir = S.perfiles.indexOf('compras') >= 0;
   return '<button class="btn sm ghost" data-v="' + (perfil === 'ale' ? 'aprobar' : 'productos') + '">← ' + (perfil === 'ale' ? 'Por aprobar' : 'Productos') + '</button>' +
     '<div class="fila" style="margin:12px 0 4px"><div class="q0" style="margin:0">' + esc(nombreDe(p)) + '</div>' + tagEstado(p) + '</div>' +
@@ -528,7 +631,8 @@ function vIngreso(){
   var txt = !v ? '' : v.motivo === 'es_lo_pedido' ? 'Es lo pedido.' + (v.utm_entran ? ' Entran <b>' + cantTxt(v.utm_entran, pp && pp.utm) + '</b>.' : ' (sin conversión para esa unidad: avisa a compras)') :
     v.motivo === 'caracteristica_distinta' ? 'Es el código pedido, pero la factura dice <b>' + esc(v.dif.map(function(x){ return x.dice; }).join(', ')) + '</b> y pedimos <b>' + esc(v.dif.map(function(x){ return x.es; }).join(', ')) + '</b>. Queda anotado para compras, para reclamar al proveedor.' :
     v.motivo === 'pedido_no_aprobado' ? 'Lo pedido todavía no está aprobado en el Diccionario.' : v.motivo === 'otro_codigo_mismo_producto' ? 'No es el código pedido. Aunque es el mismo producto: decide compras.' :
-    v.motivo === 'es_otro_producto' ? 'Esto es <b>' + esc(v.producto) + '</b>, no lo que pedimos. Se devuelve.' : v.motivo === 'codigo_nunca_visto' ? 'Código nunca visto. Pasa a compras, a «Por crear»: ellos dicen qué es.' : esc(v.error || v.motivo || '');
+    v.motivo === 'es_otro_producto' ? 'Esto es <b>' + esc(v.producto) + '</b>, no lo que pedimos. Se devuelve.' : v.motivo === 'codigo_nunca_visto' ? 'Código nunca visto. Pasa a compras, a «Por crear»: ellos dicen qué es.' :
+    v.motivo === 'no_es_mercaderia' ? 'Compras lo marcó como «No es mercadería» (flete, logística): no entra al stock.' : esc(v.error || v.motivo || '');
   return '<div class="donde">Esta pantalla vivirá en el Registro · el Diccionario sólo responde</div><div class="q0">Ingreso de proveedor</div><div class="q0sub">Elige lo que se pidió y escribe lo que dice la factura. El sistema dice si entra.</div>' +
     '<div class="blk"><h4><span class="n">1</span>Lo pedido</h4><select id="iProd" style="width:100%"><option value="">— elige el producto —</option>' + activos.map(function(p){ return '<option value="' + esc(p.producto_id) + '"' + (ING.prod === p.producto_id ? ' selected' : '') + '>' + esc(nombreDe(p)) + '</option>'; }).join('') + '</select>' +
     (pp ? '<label>Con el código</label><select id="iCod" style="width:100%">' + cods.map(function(c){ var k = c.rut_proveedor + '|' + c.codigo; return '<option value="' + esc(k) + '"' + (ING.cod === k ? ' selected' : '') + '>' + esc(provNombre(c.rut_proveedor) + ' · ' + c.codigo) + '</option>'; }).join('') + '</select>' : '') + '</div>' +
@@ -536,7 +640,7 @@ function vIngreso(){
     '<div><label>Código</label><input id="iCodigo" value="' + esc(ING.codigo) + '" style="width:200px"></div><div><label>Unidad</label><input id="iUni" value="' + esc(ING.unidad) + '" style="width:90px"></div><div><label>Cantidad</label><input id="iCant" type="number" value="' + esc(ING.cantidad) + '" style="width:90px"></div></div>' +
     '<label>Nombre en la factura</label><input id="iNom" value="' + esc(ING.nombre) + '" style="width:100%">' +
     '<div class="fila" style="margin-top:10px"><div class="esp"></div><button class="btn primary" data-veredicto ' + (pp && ING.cod && ING.prov && ING.codigo ? '' : 'disabled') + '>¿Entra?</button></div>' +
-    (v ? '<div class="semaf ' + (v.s || 'bad') + '"><b class="big">' + (v.s === 'ok' ? '✅ Entra' : v.s === 'warn' ? '🟡 Entra, con aviso' : '🔴 Se frena') + '</b>' + txt + '</div>' +
+    (v ? '<div class="semaf ' + (v.s || 'bad') + '"><b class="big">' + (v.motivo === 'no_es_mercaderia' ? '🟡 No es mercadería' : v.s === 'ok' ? '✅ Entra' : v.s === 'warn' ? '🟡 Entra, con aviso' : '🔴 Se frena') + '</b>' + txt + '</div>' +
       (v.motivo === 'codigo_nunca_visto' ? '<div class="fila"><div class="esp"></div><button class="btn primary" data-acompras>Mandar a compras</button></div>' : '') : '') + '</div>';
 }
 
@@ -595,6 +699,12 @@ function engancha(){
   on('[data-veredicto]', 'onclick', function(){ var k = ING.cod.split('|');
     api('/diccionario/veredicto', { method: 'POST', body: { pedido: { producto_id: ING.prod, rut_proveedor: k[0], codigo: k.slice(1).join('|') }, llego: { rut_proveedor: ING.prov, codigo: ING.codigo, nombre: ING.nombre, unidad: ING.unidad, cantidad: Number(ING.cantidad) || 0 } } })
       .then(function(j){ ING.v = j.ok ? j : { s: 'bad', error: textoError(j) }; pinta(); }).catch(function(){ toast('Sin red: no se pudo preguntar.'); }); });
+  // v0.3.0 · F5 · O14 · «fuera»: sólo existen en la página si F5() los pintó
+  all('[data-esese]', function(e){ e.onclick = function(){ abrirEsEse(trabajo.p.producto_id, e.dataset.esese); }; });
+  on('[data-esotro]', 'onclick', function(){ trabajo.otro = true; pinta(); });
+  all('[data-sincu]', function(e){ e.onclick = function(){ var c = IX.cod[e.dataset.sincu]; if (c) abrirCodigo(e.dataset.sincu, { rec: c.producto_id, volver: 'sincuanto' }); }; });
+  all('[data-fuera]', function(e){ e.onclick = function(ev){ if (ev && ev.stopPropagation) ev.stopPropagation(); var a = e.dataset.fuera.split('|'); gesto({ gesto: 'fuera', rut_proveedor: a[0], codigo: a.slice(1).join('|') }); }; });
+  all('[data-adentro]', function(e){ e.onclick = function(){ var a = e.dataset.adentro.split('|'); gesto({ gesto: 'adentro', rut_proveedor: a[0], codigo: a.slice(1).join('|') }); }; });
   on('[data-acompras]', 'onclick', function(){ gesto({ gesto: 'recepcion', rut_proveedor: ING.prov, codigo: ING.codigo, nombre_factura: ING.nombre }, function(j){ if (j.ok) { toast('Pasó a compras, a «Por crear».'); ING.v = null; } }); });
 }
 
