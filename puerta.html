@@ -232,7 +232,7 @@
   <div class="leyenda"><span class="l1">libre</span><span class="l2">¿libre?</span><span class="l3">por limpiar</span><span>ocupada</span></div>
 
   <div class="foot">
-    <span class="ver"><span id="ver">puerta v0.7.2 · 17dic · sin Google</span> <span id="fuente"></span></span>
+    <span class="ver"><span id="ver">puerta v0.7.3 · 18dic · sin Google</span> <span id="fuente"></span></span>
     <span style="display:flex;gap:8px">
       <button onclick="window.open('guia_turno.html','_blank','noopener')">📖 Guía</button>
       <button onclick="salir()">Salgo · cerrar</button>
@@ -836,6 +836,7 @@ function memberDesdeTexto(txt) {
   try { const u = new URL(s); const id = u.searchParams.get('member'); const l = (u.searchParams.get('l') || u.searchParams.get('loc') || '').toUpperCase();
     return ok(id) ? { id: id, local: l } : null; } catch (e) { /* non è un link */ }
   if (/^L2\.[A-Za-z0-9_-]{20,200}$/.test(s)) return { qr: s, local: '' };   // ✏️ v0.7.2 · #120 · QR-1: il QR della tessera Wallet (L2, con o senza le 6 cifre del TOTP in coda), la stessa forma di sala_nueva. Il locale lo verifica il bordo (otro_local)
+  if (/^L1\.[A-Za-z0-9_-]{2,30}\.\d{1,12}\.[A-Za-z0-9_-]{14}$/.test(s)) return { qr: s, local: '' };   // ✏️ v0.7.3 · #120 · PORTA L1 (vertice 17-dic 16:52): il «Código vivo» della mi_tarjeta, la forma di RE_TOKEN del bordo. Va per ?qr=: firma, telefono legato e tempo li verifica il bordo (leva PORTA_L1_ON)
   return null;   // v0.7.1 (il 🟡 di 🍳): un testo nudo («MESA12») non chiama il bordo
 }
 function lsAbrir() { $('lsRes').innerHTML = ''; $('lsErr').textContent = ''; $('lsOtra').classList.add('hide'); $('bsLista').classList.add('show'); lsScanIniciar(); }
@@ -880,12 +881,12 @@ async function lsLeer(m) {
   if (_lsVuelo) return;
   if (m.local && m.local !== CFG.LOCAL) { lsPinta(false, 'Es de otro local', 'Esta tarjeta es de La Lista de ' + m.local + '.'); return; }
   _lsVuelo = true; $('lsErr').textContent = 'Buscando…';
-  let j = null;
+  let j = null, stLs = 0;   // ✏️ v0.7.3: lo status, per separare il token_invalido del QR (400) da quello del token di lettura (401)
   try {
     const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 5000);
     const r = await fetch(BORDE_SALA.URL + '/member/' + encodeURIComponent(CFG.LOCAL) + (m.qr ? '?qr=' + encodeURIComponent(m.qr) : '?id=' + encodeURIComponent(m.id)),   // ✏️ v0.7.2: la tessera Wallet ⇒ ?qr= (il bordo verifica il codice)
       { headers: { 'X-Borde-Token': BORDE_SALA.T }, cache: 'no-store', signal: ctrl.signal });
-    clearTimeout(to);
+    clearTimeout(to); stLs = r.status;
     try { j = await r.json(); } catch (e) { j = null; }
   } catch (e) { j = { ok: false, error: 'red' }; }
   _lsVuelo = false; $('lsErr').textContent = '';
@@ -895,7 +896,9 @@ async function lsLeer(m) {
   if (e === 'ruta_apagada') { lsPinta(false, 'La Lista todavía no está activa', 'Por ahora, entra como todos.'); return; }
   /* ✏️ v0.7.2 · #120 · QR-1: le risposte di ?qr=. totp_requerido = una foto o un QR vecchio: il bordo non dice chi è. Solo per ?qr=: il token_invalido della 401 (X-Borde-Token) resta «Sin conexión» come oggi */
   if (m.qr && e === 'totp_requerido') { lsPinta(false, 'QR vencido', 'Pídele que abra su tarjeta de nuevo y escanéala otra vez.'); return; }
-  if (m.qr && (e === 'token_invalido' || e === 'otro_local')) { lsPinta(false, 'Ese QR no es una tarjeta de La Lista', 'Si es socio, pídele que abra su tarjeta y escanéala.'); return; }
+  if (m.qr && e === 'no_vinculado') { lsPinta(false, 'Esta tarjeta no está activa en este teléfono', 'Pídele el QR de abajo y escanéalo.'); return; }   // ✏️ v0.7.3 · PORTA L1: il telefono non è quello legato (o non c'è un telefono legato)
+  /* ✏️ v0.7.3 · F6 del banco QR-2: token_invalido è «el QR» SOLO col 400 del bordo; il 401 (X-Borde-Token sbagliato) resta «Sin conexión» */
+  if (m.qr && ((e === 'token_invalido' && stLs === 400) || e === 'otro_local')) { lsPinta(false, 'Ese QR no es una tarjeta de La Lista', 'Si es socio, pídele que abra su tarjeta y escanéala.'); return; }
   $('lsErr').textContent = 'Sin conexión: no pude confirmarlo. Toca «Escanear otra tarjeta» y prueba de nuevo.'; $('lsOtra').classList.remove('hide');
 }
 $('scNum').addEventListener('keydown', e => { if (e.key === 'Enter') scanNumero(); });
