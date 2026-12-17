@@ -69,7 +69,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
   <nav id="nav"></nav>
   <div class="esp"></div>
   <span class="userchip" id="uchip"></span>
-  <span id="ver">diccionario v0.2.0</span>
+  <span id="ver">diccionario v0.2.1</span>
 </div></header>
 <main id="vista"><div class="blk muted">Cargando…</div></main>
 <div id="toast"></div>
@@ -77,7 +77,7 @@ td.num,th.num{text-align:right}tr.clic{cursor:pointer}tr.clic:hover{background:#
 <script>
 (function(){
 'use strict';
-var VER = 'diccionario v0.2.0';
+var VER = 'diccionario v0.2.1';
 var BORDE = 'https://pinsita-borde.alberto-agostini.workers.dev';
 var ZONAS = { BKS: ['Barra', 'Cocina', 'Cocina central'], PINSA: ['Barra Café', 'Barra 2', 'Cocina'], EXO: ['Barra', 'Cocina'] };
 var UTMS = ['Gr', 'CC', 'Unidad'];
@@ -218,9 +218,9 @@ function gastoDe(rut, cod){ var ls = IX.lin[rut + '|' + cod] || [], g = 0, fs = 
 function normN(s){ return ' ' + String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/(\d+)\s*-\s*(\d+)/g, '$1/$2').replace(/[^A-Z0-9/]+/g, ' ').replace(/\s+/g, ' ') + ' '; }
 var SINON = { 'PELADO DESVENADO': ['PELADO DESVENADO', 'PELADO DESV', 'PYD'], 'BRASIL': ['BRASIL', 'BRA'], 'PARAGUAY': ['PARAGUAY', 'PAR'] };
 function aparece(v, N){ var k = normN(v).trim(); return (SINON[k] || [k]).some(function(s){ return s && N.indexOf(' ' + s + ' ') >= 0; }); }
-function leerNombre(nom){
+function leerNombre(nom, sinGen){
   var N = normN(nom);
-  var gen = Object.keys(IX.gens).filter(function(g){ var k = normN(g).trim(); return k.length >= 3 && N.indexOf(' ' + k + ' ') >= 0; }).sort(function(a, b){ return b.length - a.length; })[0] || '';
+  var gen = Object.keys(IX.gens).filter(function(g){ var k = normN(g).trim(); return g !== sinGen && k.length >= 3 && N.indexOf(' ' + k + ' ') >= 0; }).sort(function(a, b){ return b.length - a.length; })[0] || '';
   var car = {};
   if (gen) { var vals = IX.valores[gen] || {}; Object.keys(vals).forEach(function(k){ var h = vals[k].filter(function(v){ return aparece(v, N); }).sort(function(a, b){ return b.length - a.length; })[0]; if (h) car[k] = h; }); }
   var w = N.trim().split(' ').filter(function(x){ return x.length >= 3 && !/\d/.test(x); })[0] || '';
@@ -326,8 +326,8 @@ function abrirPedido(id){
   var p = IX.prod[id]; if (!p) return;
   // nacido de una factura: el proveedor y el código ya se saben (vienen ligados); qué es y características se leen del nombre
   var c0 = (IX.codsDe[p.producto_id] || [])[0], prov0 = (p.proveedores || []).filter(function(r){ return IX.prov[r]; })[0] || '';
-  var lee = esDeFactura(p) ? leerNombre(p.generico) : null, f = esDeFactura(p);
-  if (lee && lee.generico === p.generico) lee = null;   // el propio nombre de la factura no es un genérico conocido
+  // O12 (banco 52ec3f81): el propio nombre de la factura no cuenta como genérico conocido: se busca entre los OTROS
+  var lee = esDeFactura(p) ? leerNombre(p.generico, p.generico) : null, f = esDeFactura(p);
   trabajo = { tipo: 'pedido', p: p, generico: lee && lee.generico ? lee.generico : p.generico, caracteristica: Object.assign({}, lee && lee.generico ? lee.caracteristica : (p.caracteristica || {})),
     zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: f ? prov0 : '', provNuevo: null, cod: f && c0 ? c0.codigo : '', corregir: !!(lee && lee.generico) };
   ir('crear');
@@ -417,7 +417,9 @@ function crearPedido(){
   if (t.corregir) { p.generico = t.generico; p.caracteristica = t.caracteristica; }
   if (t.corregir || JSON.stringify(t.zonas) !== JSON.stringify(t.p.zonas || [])) p.zonas = t.zonas;
   if (t.prov) p.rut_proveedor = t.prov; else p.proveedor_nuevo = provPayload(t.provNuevo);
-  if (t.cod.trim()) p.codigo = t.cod.trim();
+  // O11 (banco 52ec3f81): un código que ya es de este producto no se manda otra vez (la porta lo reescribiría sin el nombre de la factura)
+  var yaSuyo = (IX.codsDe[t.p.producto_id] || []).some(function(c){ return c.codigo === t.cod.trim() && (!t.prov || c.rut_proveedor === t.prov); });
+  if (t.cod.trim() && !yaSuyo) p.codigo = t.cod.trim();
   gesto(p, function(j){ if (j.ok) { trabajo = null; ir('porcrear'); } });
 }
 function provPayload(o){ var x = {}; PROV_CAMPOS.forEach(function(k){ x[k[0]] = String(o[k[0]] || '').trim(); }); x.nombre = x.razon_social; return x; }
@@ -431,7 +433,8 @@ function confirmarCodigo(){
   var corr = null;
   if (rec) { var cz = JSON.stringify(t.zonas) !== JSON.stringify(rec.zonas || []) && t.zonas.length, cf = famRevisar(rec.familia) && t.familia.trim() && t.familia.trim() !== rec.familia;
     if (cz || cf) { corr = { gesto: 'corregir', producto_id: rec.producto_id }; if (cz) corr.zonas = t.zonas; if (cf) corr.familia = t.familia.trim(); } }
-  var hs = (t.herm || []).filter(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; return t.hsel[k] && h.unidades.every(function(u){ return Number(uni[u]) > 0; }); });
+  // D5 (banco 52ec3f81): un gemello que otro ligó mientras tanto no sale, aunque haya quedado marcado (la vista ya lo escondía)
+  var hs = (t.herm || []).filter(function(h){ var k = h.c.rut_proveedor + '|' + h.c.codigo; var x = IX.cod[k]; return t.hsel[k] && x && x.estado === 'sin_producto' && h.unidades.every(function(u){ return Number(uni[u]) > 0; }); });
   var siguiente = function(i){ if (i >= hs.length) { trabajo = null; ir('porcrear'); return; }
     var h = hs[i], u2 = {}; h.unidades.forEach(function(u){ u2[u] = uni[u]; });
     gesto({ gesto: 'codigo_si', rut_proveedor: h.c.rut_proveedor, codigo: h.c.codigo, unidades: u2, producto_id: p.producto_id }, function(j){ if (j.ok) siguiente(i + 1); }); };
