@@ -23,6 +23,10 @@
          si la 36 no responde, la acumulada dice «sin dato» (las boletas de soci_mes no se mezclan). Año: próximamente.
        [v0.1.6 · 18-dic: Año = Σ pagos_vigentes.monto mes por mes, de la pregunta 3 (mes_contra_mes: AAAA-MM), sólo los meses con pagos en el
          sistema (desde el 28-08-2026); los otros se dicen «no están en el sistema». Sin meta anual. El colibrí y la columna de barras ya no se mueven.]
+       [v0.1.7 · 18-dic (vertice 17:35-17:36): Año con enero-agosto de BKS Control cuando LUZ v10 lo manda (fuente_mes = 'bks_control', se dice);
+         Métricas suma el ranking de garzones del período (LUZ 35 con hoy/semana/mes/anio: cuentas, promedio, mesas, AM/PM con su corte),
+         el ticket promedio y el medio de pago del mes (LUZ 32) y lo más vendido (LUZ 4), cada uno con fuente y «datos al». Sin las
+         piezas de la v10 cada tarjeta dice qué falta: nunca una cifra inventada. Propinas: no en esta app.]
      El colibrí-semáforo: desvío = venta / venta_sp − 1 · ≥ 0 turquesa · entre 0 y −10% amarillo · bajo −10% rojo · sin venta_sp neutro.
      Alarmas: APAGADAS (D-727 13:52): sin panel, sin badge.
      N1: nada espera la red. Cada lectura se guarda en el teléfono con su hora y se dibuja al abrir, marcada «leído HH:MM»; la red llega detrás.
@@ -445,7 +449,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   </div>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.6 · 18-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.7 · 18-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -788,9 +792,9 @@ function anioOk(r){ return !!r && typeof r === 'object' && (r.estado === 'no_est
 /* {n, total, celdas, parcial, faltan, sello, porque}: sólo meses con dias > 0 entran en el total; un mes sin pagos o no leído NO es un cero */
 function anioDe(){
   var h = diaOperativoHoy(), y = h.slice(0, 4), mesHoy = h.slice(0, 7), args = anioArgs(), M = {}, leidos = 0, falla = null, vuelo = false, ult = null;
-  function pon(mes, venta, dias){
+  function pon(mes, venta, dias, fuente){
     if (String(mes).slice(0, 4) !== y || String(mes) > mesHoy) return;
-    if (dias != null && dias > 0 && venta != null) M[mes] = { venta: venta, dias: dias };
+    if (dias != null && dias > 0 && venta != null) M[mes] = { venta: venta, dias: dias, bksc: fuente === 'bks_control' };
   }
   args.forEach(function(a){
     var k = 'an' + a.slice(5), o = S[k];
@@ -800,18 +804,18 @@ function anioDe(){
     leidos++; if (!ult || (o.t || 0) > (ult.t || 0)) ult = { k: k, t: o.t };
     var v = o.res.valor;
     if (o.res.estado === 'no_esta' || !v || String(v.mes) !== a) return;
-    pon(v.mes, num(v.venta), num(v.dias));
-    pon(v.mes_anterior, num(v.venta_anterior), num(v.dias_anterior));
+    pon(v.mes, num(v.venta), num(v.dias), v.fuente_mes);
+    pon(v.mes_anterior, num(v.venta_anterior), num(v.dias_anterior), v.fuente_anterior);
   });
   var meses = Object.keys(M).sort(), total = 0, parc = [], cel = '';
   meses.forEach(function(m){ total += M[m].venta; });
   meses.forEach(function(m){
     var mi = +m.slice(5, 7), diasMes = new Date(+y, mi, 0).getDate();
     if (m === mesHoy) parc.push(MESES[mi - 1] + ' en curso');
-    else if (M[m].dias < diasMes) parc.push(MESES[mi - 1] + ': ' + M[m].dias + ' días con pagos');
+    else if (!M[m].bksc && M[m].dias < diasMes) parc.push(MESES[mi - 1] + ': ' + M[m].dias + ' días con pagos');
   });
   meses.slice(-6).forEach(function(m){
-    var mi = +m.slice(5, 7), p = m !== mesHoy && M[m].dias < new Date(+y, mi, 0).getDate();
+    var mi = +m.slice(5, 7), p = m !== mesHoy && !M[m].bksc && M[m].dias < new Date(+y, mi, 0).getDate();
     cel += '<span>' + MES3[mi - 1] + (p ? '*' : '') + ' <b>' + mill(M[m].venta) + '</b></span>';
   });
   if (meses.length > 6) cel = '<span class="no">' + (meses.length - 6) + ' meses más en el total</span>' + cel;
@@ -824,6 +828,8 @@ function anioDe(){
   }
   var sl = vuelo ? 'actualizando…' : ult ? sello(S[ult.k], ult.k) : '';
   var pq = vuelo ? 'leyendo…' : falla ? porque(falla).c : !leidos ? porque(args[0] ? 'an' + args[0].slice(5) : 'hoy').c : 'no hay pagos de este año en el sistema';
+  var bk = meses.filter(function(m){ return M[m].bksc; });
+  if (bk.length) parc.unshift(MES3[+bk[0].slice(5, 7) - 1] + (bk.length > 1 ? '–' + MES3[+bk[bk.length - 1].slice(5, 7) - 1] : '') + ': de BKS Control (Google)');
   return { n: meses.length, total: total, celdas: cel, parcial: parc.join(' · '), faltan: meses.length ? faltan.join(', ') : '', sello: sl, porque: pq };
 }
 function pintaTestata(){
@@ -938,7 +944,7 @@ function leer(clave, ruta, ok){
     var c = (e && e.code) || 'desconocido';
     FALLO[clave] = { code: c, det: (e && e.det) || '', status: (e && e.status) || '', t: Date.now() }; FIN[clave] = Date.now();
     if (S[clave]) S[clave].red = 'no pude actualizar (' + c + ')';
-    sesionRota(c, clave === 'sem' || clave === 'proy' || clave === 'tend' || /^an\d\d$/.test(clave));
+    sesionRota(c, clave === 'sem' || clave === 'proy' || clave === 'tend' || /^(an\d\d|vmes|prod|gz_\w+)$/.test(clave));
   }).then(function(){ if (n === N[clave]) VUELO[clave] = false; pintaTestata(); pintaMetricas(); pintaGraficos(); });
 }
 function avisa(t, otroUsuario){
@@ -995,6 +1001,21 @@ function leerTodo(){
   leer('tend', '/socios/luz' + q + '&q=venta_hoy', function(r){ return r.valor && typeof r.valor === 'object'; });   // v0.1.3 · valor.tendencia
   leer('ayer', '/socios/resumen' + q + '&dia=' + diaAntes(hoy), function(r){ return Array.isArray(r.righe); });   // v0.1.3.1 · el cobrado de ayer
   anioArgs().forEach(function(a){ leer('an' + a.slice(5), '/socios/luz' + q + '&q=' + encodeURIComponent('mes_contra_mes:' + a), anioOk); });   // v0.1.6 · Año
+  /* v0.1.7 · Métricas (vertice 17:35): ticket y medio de pago de LUZ venta_mes (32), lo más vendido de LUZ productos_semana (4) */
+  leer('vmes', '/socios/luz' + q + '&q=venta_mes', function(r){ return !!r.valor && typeof r.valor === 'object'; });
+  leer('prod', '/socios/luz' + q + '&q=productos_semana', function(r){ return !!r.valor && Array.isArray(r.valor.top); });
+  leeGarzones();
+}
+/* v0.1.7 · RANKING GARZONES (Alberto 17:36): el del período de la testata, de LUZ venta_garzon (35) con p_arg hoy / semana / mes / anio.
+   Se lee al abrir y cuando se cambia de período (una vez por período mientras dura la sesión de la página). */
+var GZ_ARG = { dia: 'hoy', sem: 'semana', mes: 'mes', ano: 'anio' };
+var GZ_TXT = { hoy: 'hoy', semana: 'esta semana', mes: 'este mes', anio: 'este año' };
+function gzOk(r){ return !!r && typeof r === 'object' && (r.estado === 'no_entiendo' || r.estado === 'no_esta' || (!!r.valor && typeof r.valor === 'object' && Array.isArray(r.valor.garzones))); }
+function leeGarzones(forzar){
+  if (!SESION) return;
+  var a = GZ_ARG[PER] || 'hoy', k = 'gz_' + a;
+  if (!forzar && (VUELO[k] || (S[k] && !S[k].cache && Date.now() - (S[k].t || 0) < 60000))) return;
+  leer(k, '/socios/luz?loc=' + encodeURIComponent(LOC) + '&q=' + encodeURIComponent('venta_garzon:' + a), gzOk);
 }
 var ULTIMA = 0;
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && SESION && Date.now() - ULTIMA > 60000) { ULTIMA = Date.now(); leerTodo(); } });
@@ -1080,7 +1101,70 @@ function pintaMetricas(){
       out += '</div>';
     } else out += '<div class="card"><h3>El mes</h3><div class="mute">Proyección: ' + esc(porque('proy').l) + '<br>Boletas del mes: ' + esc(porque('mes').l) + '</div></div>';
   }
+  out += metricasV017();
   $('met').innerHTML = out;
+}
+
+/* ════════ v0.1.7 · MÉTRICAS NUEVAS (vertice 17:35-17:36): ranking de garzones, ticket promedio, medio de pago, lo más vendido ════════
+   Cada una con su fuente y su «datos al». Un campo que la respuesta todavía no trae (la versión de LUZ en el sistema es anterior) NO se
+   inventa: la tarjeta dice qué falta. Las propinas no se muestran en esta app (vertice 17:35). */
+var MEDIO_TXT = { debito: 'débito', credito: 'crédito' };
+var MEDIO_GRUPO = { debito: 'Tarjeta', credito: 'Tarjeta', efectivo: 'Efectivo', fintoc: 'Transferencia', transferencia: 'Transferencia', mixto: 'Mixto (varios medios)' };
+function datosAl(o){
+  var ts = o && o.res && Date.parse(o.res.datos_al);
+  if (!ts) return sello(o);
+  var d = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
+  return 'datos al ' + dm(d) + ' ' + hhmm(ts);
+}
+function lineaGz(g, conAmPm){
+  var c = num(g.cuentas), pr = num(g.promedio_cuenta), me = num(g.mesas), am = num(g.venta_am), pm = num(g.venta_pm);
+  var det = [c != null ? c + (c === 1 ? ' cuenta' : ' cuentas') : num(g.pagos) + ' pagos', pr != null ? 'prom. ' + peso(pr) : '', me != null ? me + (me === 1 ? ' mesa' : ' mesas') : '',
+    conAmPm && am != null && pm != null ? 'AM ' + peso(am) + ' · PM ' + peso(pm) : ''].filter(Boolean).join(' · ');
+  return '<div class="row" style="flex-direction:column;gap:2px"><div style="display:flex;justify-content:space-between;gap:10px"><span>' + esc(String(g.nombre || '—')) + '</span><b>' + peso(num(g.venta) || 0) + '</b></div><div class="mute">' + esc(det) + '</div></div>';
+}
+function metricasV017(){
+  var out = '';
+  // ① ranking de garzones del período de la testata
+  var a = GZ_ARG[PER] || 'hoy', k = 'gz_' + a, o = S[k], v = o && o.res && o.res.valor;
+  out += '<div class="card" id="rankGz"><h3>Garzones · ' + esc(GZ_TXT[a]) + '</h3>';
+  if (o && o.res && (o.res.estado === 'no_entiendo' || o.res.estado === 'no_esta')) out += '<div class="mute">' + esc(a === 'hoy' ? (o.res.falta || o.res.motivo || 'sin datos') : 'El ranking de ' + GZ_TXT[a] + ' todavía no está en el sistema (llega con la actualización de LUZ).') + '</div>';
+  else if (v && Array.isArray(v.garzones)) {
+    var nuevo = v.garzones.some(function(g){ return g && num(g.cuentas) != null; }), conAmPm = v.garzones.some(function(g){ return g && num(g.venta_am) != null; });
+    if (!v.garzones.length) out += '<div class="mute">Sin pagos con garzón en ' + esc(GZ_TXT[a]) + '.</div>';
+    v.garzones.forEach(function(g){ if (g && typeof g === 'object') out += lineaGz(g, conAmPm); });
+    var sn = v.sin_nombre && typeof v.sin_nombre === 'object' ? v.sin_nombre : null;
+    if (sn && num(sn.venta) > 0) out += lineaGz({ nombre: 'Sin nombre', venta: sn.venta, pagos: sn.pagos, cuentas: sn.cuentas, mesas: sn.mesas, promedio_cuenta: sn.promedio_cuenta, venta_am: sn.venta_am, venta_pm: sn.venta_pm }, conAmPm);
+    if (Array.isArray(v.jl) && v.jl.length) out += '<div class="mute" style="margin-top:4px">Cobros del JL (sin el garzón de la mesa): ' + esc(peso(v.jl.reduce(function(s, x){ return s + (num(x && x.venta) || 0); }, 0))) + '</div>';
+    out += '<div class="mute" style="margin-top:6px">Fuente: ' + esc(String(o.res.fuente || 'LUZ venta_garzon')) + (conAmPm && v.corte_am_pm ? ' · AM/PM: corte ' + esc(String(v.corte_am_pm)) + (v.corte_fuente ? ' (' + esc(String(v.corte_fuente)) + ')' : '') : '')
+      + (nuevo ? '' : ' · cuentas, promedio, mesas y AM/PM llegan con la actualización de LUZ') + ' · ' + esc(datosAl(o)) + '</div>';
+  } else out += '<div class="mute">' + esc(porque(k).l) + '</div>';
+  out += '</div>';
+  // ② ticket promedio y medio de pago: del mes (LUZ venta_mes)
+  var vm = S.vmes && S.vmes.res && S.vmes.res.valor, mesTxt = MESES[+diaOperativoHoy().slice(5, 7) - 1];
+  if (vm && num(vm.venta) != null) {
+    var tk = num(vm.ticket), cu = num(vm.cuentas);
+    out += '<div class="card"><h3>Ticket promedio · ' + esc(mesTxt) + '</h3>'
+      + (tk != null ? '<div class="big">' + peso(tk) + '</div><div class="mute">' + mill(num(vm.venta)) + ' cobrados en ' + cu + ' cuentas · sin propina · ' + esc(datosAl(S.vmes)) + '</div>'
+        : '<div class="mute">El ticket (cobrado ÷ cuentas) llega con la actualización de LUZ · ' + esc(datosAl(S.vmes)) + '</div>') + '</div>';
+    if (Array.isArray(vm.por_medio) && vm.por_medio.length) {
+      var G = {}, tot = 0;
+      vm.por_medio.forEach(function(x){ if (!x || num(x.venta) == null) return; var gk = MEDIO_GRUPO[String(x.medio)] || ('Otro (' + String(x.medio) + ')'); G[gk] = G[gk] || { venta: 0, det: [] }; G[gk].venta += num(x.venta); G[gk].det.push(MEDIO_TXT[String(x.medio)] || String(x.medio)); tot += num(x.venta); });
+      out += '<div class="card"><h3>Medio de pago · ' + esc(mesTxt) + '</h3>';
+      Object.keys(G).sort(function(x, y){ return G[y].venta - G[x].venta; }).forEach(function(gk){
+        out += '<div class="row"><span>' + esc(gk) + (G[gk].det.length > 1 || gk === 'Tarjeta' ? ' <span class="mute">(' + esc(G[gk].det.join(' + ')) + ')</span>' : '') + '</span><b>' + mill(G[gk].venta) + (tot > 0 ? ' · ' + Math.round(G[gk].venta / tot * 100) + '%' : '') + '</b></div>';
+      });
+      out += '<div class="mute" style="margin-top:6px">Fuente: pagos del sistema, del ' + esc(dm(vm.desde)) + ' al ' + esc(dm(vm.hasta)) + ' · ' + esc(datosAl(S.vmes)) + '</div></div>';
+    } else out += '<div class="card"><h3>Medio de pago · ' + esc(mesTxt) + '</h3><div class="mute">Llega con la actualización de LUZ · ' + esc(datosAl(S.vmes)) + '</div></div>';
+  } else out += '<div class="card"><h3>Ticket y medio de pago</h3><div class="mute">' + esc(porque('vmes').l) + '</div></div>';
+  // ③ lo más vendido: últimos 7 días cerrados (LUZ productos_semana)
+  var pv = S.prod && S.prod.res && S.prod.res.valor;
+  if (pv && Array.isArray(pv.top)) {
+    out += '<div class="card"><h3>Lo más vendido</h3>';
+    if (!pv.top.length) out += '<div class="mute">Nada registrado del ' + esc(dm(pv.desde)) + ' al ' + esc(dm(pv.hasta)) + '.</div>';
+    pv.top.slice(0, 5).forEach(function(p, i){ if (p && typeof p === 'object') out += '<div class="row"><span>' + (i + 1) + '. ' + esc(String(p.nombre || p.id || '—')) + ' <span class="mute">' + num(p.unidades) + ' u.</span></span><b>' + mill(num(p.importe) || 0) + '</b></div>'; });
+    out += '<div class="mute" style="margin-top:6px">Del ' + esc(dm(pv.desde)) + ' al ' + esc(dm(pv.hasta)) + ' (7 días cerrados) · Fuente: ' + esc(String(S.prod.res.fuente || 'LUZ productos_semana')) + ' · ' + esc(datosAl(S.prod)) + '</div></div>';
+  } else out += '<div class="card"><h3>Lo más vendido</h3><div class="mute">' + esc(porque('prod').l) + '</div></div>';
+  return out;
 }
 
 /* ════════ GRÁFICOS (los dos de socios.html, en simple) ════════ */
@@ -1340,7 +1424,7 @@ document.addEventListener('click', function(ev){
   if (b.hasAttribute('data-acc')) { abre(b.getAttribute('data-acc'), true); return; }   // la cabecera de la abierta («Cerrar ✕») la cierra
   if (b.hasAttribute('data-cerrar')) { abre('', false); return; }                          // la línea fina
   if (b.hasAttribute('data-tab')) { tab(b.getAttribute('data-tab')); return; }
-  if (b.hasAttribute('data-per')) { PER = b.getAttribute('data-per'); var ps = $('periodo').querySelectorAll('button'); for (var i = 0; i < ps.length; i++) ps[i].classList.toggle('on', ps[i] === b); pintaTestata(); return; }
+  if (b.hasAttribute('data-per')) { PER = b.getAttribute('data-per'); var ps = $('periodo').querySelectorAll('button'); for (var i = 0; i < ps.length; i++) ps[i].classList.toggle('on', ps[i] === b); pintaTestata(); pintaMetricas(); leeGarzones(); return; }
   if (b.dataset.id) { preguntar(b.dataset.id, b.dataset.l, true); return; }
   if (b.hasAttribute('data-cand')) { eligeCandidato(b); return; }
   if (b.dataset.q) { preguntar(b.dataset.q); return; }
@@ -1375,7 +1459,7 @@ if (window.PinsitaAuth && typeof PinsitaAuth.logout === 'function' && !PinsitaAu
    Antes de la sesión confirmada no se pinta nada guardado: sin usuario no hay clave (G null). */
 estrella(); frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
 function pintaGuardado(){
-  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend', 'ayer'].concat(anioArgs().map(function(a){ return 'an' + a.slice(5); }))
+  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend', 'ayer', 'vmes', 'prod', 'gz_hoy', 'gz_semana', 'gz_mes', 'gz_anio'].concat(anioArgs().map(function(a){ return 'an' + a.slice(5); }))
     .forEach(function(k){ if (S[k]) return; var o = lee(k); if (o) { o.red = ''; o.cache = true; S[k] = o; } });
   frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos();
   /* v0.1.4 · «Tu última pregunta»: la última respuesta guardada, con su edad («Guardada hace…»); la card queda cerrada */
