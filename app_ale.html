@@ -538,14 +538,20 @@ function pedirUnaVez(ruta, ms){
 }
 /* v0.1.5 · #123 · vertice 18-dic 12:41: «ritento automatico su sin_red, nel vetro. Uno solo, e se fallisce di nuovo resta il messaggio onesto».
    Ritenta UNA vez y SOLO sin_red (el fetch rechazado sin ninguna respuesta HTTP): nunca tardó_demasiado, 4xx, 5xx ni un «no» del borde.
+   Vertice 12:48: y SOLO si ese sin_red llegó INMEDIATO (antes de RITENTO_SI_ANTES_MS desde el inicio): un sin_red tardío
+   (la red colgó segundos) no se ritenta, porque duplicaría la espera sin ayudar.
    Todas las llamadas de pedir() son GET de lectura (no hay POST en este vetro): repetirlas no escribe nada desde aquí.
    Pausa RITENTO_MS antes del segundo intento; mientras tanto la promesa sigue abierta, así que «Leyendo…» / «actualizando…» siguen encendidos.
-   Tope peor: ms (12 s) + 0,8 s + ms (12 s) = 24,8 s; un sin_red real (teléfono sin red) rechaza en milisegundos, así que lo usual es ~1 s más. */
-var RITENTO_MS = 800;
+   El segundo intento recibe sólo lo que queda de la ventana original (ms − lo ya gastado − la pausa, ≥ 10,2 s con ms = 12 s):
+   tope peor = ms = 12 s, el mismo de v0.1.4. */
+var RITENTO_MS = 800, RITENTO_SI_ANTES_MS = 1000;
 function pedir(ruta, ms){
-  return pedirUnaVez(ruta, ms).catch(function(e){
-    if (!e || e.code !== 'sin_red') throw e;
-    return new Promise(function(ok){ setTimeout(ok, RITENTO_MS); }).then(function(){ return pedirUnaVez(ruta, ms); });
+  var total = ms || 12000, t0 = Date.now();
+  return pedirUnaVez(ruta, total).catch(function(e){
+    var gastado = Date.now() - t0;
+    if (!e || e.code !== 'sin_red' || gastado >= RITENTO_SI_ANTES_MS) throw e;
+    return new Promise(function(ok){ setTimeout(ok, RITENTO_MS); })
+      .then(function(){ return pedirUnaVez(ruta, Math.max(1, total - (Date.now() - t0))); });
   });
 }
 function mensajeError(c){
