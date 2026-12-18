@@ -784,53 +784,70 @@ function sello(o, k){
    del mes de hoy hacia enero (diciembre: 12, 10, 8, 6, 4, 2 → seis lecturas cubren el año). Cada una se guarda en S['an' + MM]. */
 var MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 function anioArgs(){
+  /* v0.1.6 (cura del banco 18:00, rossi A2.17-A2.18): UNA lectura por mes, de enero al mes de hoy. Con meses alternos, el día 1 (mes sin pagos:
+     no_esta, valor null) se perdía también el mes anterior, que sólo venía dentro de esa respuesta. */
   var h = diaOperativoHoy(), y = h.slice(0, 4), out = [];
-  for (var k = +h.slice(5, 7); k >= 1; k -= 2) out.push(y + '-' + (k < 10 ? '0' : '') + k);
+  for (var k = +h.slice(5, 7); k >= 1; k--) out.push(y + '-' + (k < 10 ? '0' : '') + k);
   return out;
 }
 function anioOk(r){ return !!r && typeof r === 'object' && (r.estado === 'no_esta' || (!!r.valor && typeof r.valor === 'object' && /^\d{4}-\d{2}$/.test(String(r.valor.mes)))); }
-/* {n, total, celdas, parcial, faltan, sello, porque}: sólo meses con dias > 0 entran en el total; un mes sin pagos o no leído NO es un cero */
+/* los meses de 'lista' (AAAA-MM del año y) en tramos: «ene–jul, nov» */
+function tramos(y, mh, esta){
+  var out = [], ini = null;
+  for (var i = 1; i <= mh + 1; i++) {
+    var si = i <= mh && esta(y + '-' + (i < 10 ? '0' : '') + i);
+    if (si && ini == null) ini = i;
+    if (!si && ini != null) { out.push(ini === i - 1 ? MES3[ini - 1] : MES3[ini - 1] + '–' + MES3[i - 2]); ini = null; }
+  }
+  return out.join(', ');
+}
+/* {n, total, celdas, parcial, faltan, noleidos, codigo, sello, porque} · tres estados por mes, nunca mezclados:
+   CON PAGOS (dias > 0: entra en el total) · SIN PAGOS en el sistema (la pregunta 3 dijo no_esta o dias 0: «no están en el sistema») ·
+   NO LEÍDO (lectura fallida, en vuelo, con otra forma o todavía no leída: «no pude leer», y la Acumulada se dice parcial). */
 function anioDe(){
-  var h = diaOperativoHoy(), y = h.slice(0, 4), mesHoy = h.slice(0, 7), args = anioArgs(), M = {}, leidos = 0, falla = null, vuelo = false, ult = null;
+  var h = diaOperativoHoy(), y = h.slice(0, 4), mesHoy = h.slice(0, 7), mh = +mesHoy.slice(5, 7), args = anioArgs();
+  var M = {}, SIN = {}, NOLE = {}, codigo = '', claveFalla = '', vuelo = false, ult = null, leidos = 0;
   function pon(mes, venta, dias, fuente){
     if (String(mes).slice(0, 4) !== y || String(mes) > mesHoy) return;
     if (dias != null && dias > 0 && venta != null) M[mes] = { venta: venta, dias: dias, bksc: fuente === 'bks_control' };
+    else if (dias === 0) SIN[mes] = true;
   }
   args.forEach(function(a){
-    var k = 'an' + a.slice(5), o = S[k];
+    var k = 'an' + a.slice(5), o = S[k], f = FALLO[k];
     if (VUELO[k]) vuelo = true;
-    if (FALLO[k] && FALLO[k].code && !falla) falla = k;
-    if (!o || !o.res) return;
+    if (!o || !o.res) {
+      NOLE[a] = f && f.code ? f.code : VUELO[k] ? 'leyendo' : 'sin leer';
+      if (f && f.code && !codigo) { codigo = f.code; claveFalla = k; }
+      return;
+    }
     leidos++; if (!ult || (o.t || 0) > (ult.t || 0)) ult = { k: k, t: o.t };
     var v = o.res.valor;
-    if (o.res.estado === 'no_esta' || !v || String(v.mes) !== a) return;
+    if (o.res.estado === 'no_esta' && !v) { SIN[a] = true; return; }
+    if (!v || String(v.mes) !== a) { NOLE[a] = 'forma'; if (!codigo) { codigo = 'forma'; claveFalla = k; } return; }
     pon(v.mes, num(v.venta), num(v.dias), v.fuente_mes);
     pon(v.mes_anterior, num(v.venta_anterior), num(v.dias_anterior), v.fuente_anterior);
   });
+  // el dato gana: un mes que llegó con pagos (de su lectura o de la del mes siguiente) no es «sin pagos» ni «no leído»
+  function estado(m){ return M[m] ? 'con' : (NOLE[m] && !SIN[m]) ? 'nole' : SIN[m] ? 'sin' : 'nole'; }
   var meses = Object.keys(M).sort(), total = 0, parc = [], cel = '';
   meses.forEach(function(m){ total += M[m].venta; });
   meses.forEach(function(m){
     var mi = +m.slice(5, 7), diasMes = new Date(+y, mi, 0).getDate();
-    if (m === mesHoy) parc.push(MESES[mi - 1] + ' en curso');
-    else if (!M[m].bksc && M[m].dias < diasMes) parc.push(MESES[mi - 1] + ': ' + M[m].dias + ' días con pagos');
+    if (m === mesHoy) parc.push(MES3[mi - 1] + ' en curso');
+    else if (!M[m].bksc && M[m].dias < diasMes) parc.push(MES3[mi - 1] + ': ' + M[m].dias + ' días con pagos');
   });
+  var bk = meses.filter(function(m){ return M[m].bksc; });
+  if (bk.length) parc.unshift(MES3[+bk[0].slice(5, 7) - 1] + (bk.length > 1 ? '–' + MES3[+bk[bk.length - 1].slice(5, 7) - 1] : '') + ': de BKS Control (Google)');
   meses.slice(-6).forEach(function(m){
     var mi = +m.slice(5, 7), p = m !== mesHoy && !M[m].bksc && M[m].dias < new Date(+y, mi, 0).getDate();
     cel += '<span>' + MES3[mi - 1] + (p ? '*' : '') + ' <b>' + mill(M[m].venta) + '</b></span>';
   });
   if (meses.length > 6) cel = '<span class="no">' + (meses.length - 6) + ' meses más en el total</span>' + cel;
-  // los meses de enero a hoy que no tienen pagos en el sistema, en tramos: «ene–jul»
-  var faltan = [], ini = null, mh = +mesHoy.slice(5, 7);
-  for (var i = 1; i <= mh + 1; i++) {
-    var mm = y + '-' + (i < 10 ? '0' : '') + i, no = i <= mh && !M[mm];
-    if (no && ini == null) ini = i;
-    if (!no && ini != null) { faltan.push(ini === i - 1 ? MES3[ini - 1] : MES3[ini - 1] + '–' + MES3[i - 2]); ini = null; }
-  }
+  var faltan = tramos(y, mh, function(m){ return estado(m) === 'sin'; });
+  var noleidos = tramos(y, mh, function(m){ return estado(m) === 'nole'; });
   var sl = vuelo ? 'actualizando…' : ult ? sello(S[ult.k], ult.k) : '';
-  var pq = vuelo ? 'leyendo…' : falla ? porque(falla).c : !leidos ? porque(args[0] ? 'an' + args[0].slice(5) : 'hoy').c : 'no hay pagos de este año en el sistema';
-  var bk = meses.filter(function(m){ return M[m].bksc; });
-  if (bk.length) parc.unshift(MES3[+bk[0].slice(5, 7) - 1] + (bk.length > 1 ? '–' + MES3[+bk[bk.length - 1].slice(5, 7) - 1] : '') + ': de BKS Control (Google)');
-  return { n: meses.length, total: total, celdas: cel, parcial: parc.join(' · '), faltan: meses.length ? faltan.join(', ') : '', sello: sl, porque: pq };
+  var pq = vuelo ? 'leyendo…' : codigo ? porque(claveFalla).c : !leidos ? porque('an' + args[0].slice(5)).c : 'no hay pagos de este año en el sistema';
+  return { n: meses.length, total: total, celdas: cel, parcial: parc.join(' · '), faltan: faltan, noleidos: noleidos, codigo: codigo, sello: sl, porque: pq };
 }
 function pintaTestata(){
   var sm = colorSemaforo();
@@ -911,11 +928,12 @@ function pintaTestata(){
        Sin meta anual en el sistema: el Objetivo lo dice. Sin proyección del año: «—». */
     var an = anioDe(), y0 = diaOperativoHoy().slice(0, 4);
     if (an.n) {
-      html = b3('v', 'Acumulada ' + y0, mill(an.total), 100)
+      html = b3('v', 'Acumulada ' + y0 + (an.noleidos ? ' (parcial)' : ''), mill(an.total), 100)
         + b3('o', 'Objetivo', null, 0, 'sin meta anual en el sistema')
         + '<div class="meses">' + an.celdas + '</div>';
-      lt = 'cobrado de ' + an.n + (an.n === 1 ? ' mes' : ' meses') + ' en el sistema' + (an.parcial ? ' · ' + an.parcial : '')
-        + (an.faltan ? '\n' + an.faltan + ': no están en el sistema' : '') + (an.sello ? (an.faltan ? ' · ' : '\n') + an.sello : '');
+      var l2 = [an.faltan ? an.faltan + ': no están en el sistema' : '', an.noleidos ? an.noleidos + ': no pude leer' + (an.codigo ? ' (' + an.codigo + ')' : '') : ''].filter(Boolean).join(' · ');
+      lt = an.n + (an.n === 1 ? ' mes' : ' meses') + ' cobrados en el sistema' + (an.parcial && !an.noleidos ? ' · ' + an.parcial : '')
+        + (l2 ? '\n' + l2 : '') + (an.sello ? (l2 ? ' · ' : '\n') + an.sello : '');
     } else {
       html = tres(null, null, null, mill, 'sin meta anual en el sistema', '—', null, an.porque);
       lt = an.sello || '';
