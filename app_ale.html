@@ -434,7 +434,7 @@ footer button{background:none;border:0;padding:0;color:var(--mute);text-decorati
   </div>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.4 · 17-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.5 · 18-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -526,7 +526,7 @@ function lee(k){ if (!G) return null; try { var o = JSON.parse(localStorage.getI
 function guarda(k, res){ if (!G) return; try { localStorage.setItem(G + k, JSON.stringify({ res: res, t: Date.now() })); } catch (e) {} }
 function tsDe(o){ return (o && o.res && num(o.res.leido_ts)) || (o && o.res && Date.parse(o.res.leido_ts)) || (o && o.t) || null; }
 
-function pedir(ruta, ms){
+function pedirUnaVez(ruta, ms){
   var f = (window.PinsitaAuth && PinsitaAuth.firma()) || '';
   if (!f) return Promise.reject({ code: 'firma' });
   var ctl = window.AbortController ? new AbortController() : null;
@@ -535,6 +535,18 @@ function pedir(ruta, ms){
     .then(function(r){ clearTimeout(tm); return r.json().catch(function(){ return { ok: false, error: 'http_' + r.status }; })
       .then(function(j){ if (!r.ok || !j || j.ok === false) throw { code: (j && j.error) || ('http_' + r.status), status: r.status }; return j; }); },
       function(e){ clearTimeout(tm); throw { code: e && e.name === 'AbortError' ? 'tardó_demasiado' : 'sin_red' }; });
+}
+/* v0.1.5 · #123 · vertice 18-dic 12:41: «ritento automatico su sin_red, nel vetro. Uno solo, e se fallisce di nuovo resta il messaggio onesto».
+   Ritenta UNA vez y SOLO sin_red (el fetch rechazado sin ninguna respuesta HTTP): nunca tardó_demasiado, 4xx, 5xx ni un «no» del borde.
+   Todas las llamadas de pedir() son GET de lectura (no hay POST en este vetro): repetirlas no escribe nada desde aquí.
+   Pausa RITENTO_MS antes del segundo intento; mientras tanto la promesa sigue abierta, así que «Leyendo…» / «actualizando…» siguen encendidos.
+   Tope peor: ms (12 s) + 0,8 s + ms (12 s) = 24,8 s; un sin_red real (teléfono sin red) rechaza en milisegundos, así que lo usual es ~1 s más. */
+var RITENTO_MS = 800;
+function pedir(ruta, ms){
+  return pedirUnaVez(ruta, ms).catch(function(e){
+    if (!e || e.code !== 'sin_red') throw e;
+    return new Promise(function(ok){ setTimeout(ok, RITENTO_MS); }).then(function(){ return pedirUnaVez(ruta, ms); });
+  });
 }
 function mensajeError(c){
   if (c === 'firma' || /^firma_/.test(c) || c === 'http_401') return 'Tu sesión no trae la firma o ya venció: cierra sesión y vuelve a entrar con tu PIN.';
