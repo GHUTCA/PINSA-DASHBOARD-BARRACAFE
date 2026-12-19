@@ -30,6 +30,8 @@
     «Cuánto trae» en «Crear» (vertice 17:29, D-719 «compras crea» entero): con la leva SKU, el «Crear» de un pedido pide cuánto trae cada
     unidad con que llegaron sus códigos en factura; después del «Crear» se manda un codigo_si por código (el mismo gesto de «Sin cuánto
     trae»: crear no lee unidades). Sin esto el producto quedaba con «cuánto trae: ?» y había que pasar por «Sin cuánto trae».
+    «Sin cuánto trae» con búsqueda (nombre, nombre en la factura, código, sin acentos) y orden «Más gasto» / «A-Z» (vertice 17:32: Alberto
+    no encontraba la MIEL). Sólo lectura: va también con la leva SKU apagada (la vista misma sigue siendo de F5).
 -->
 <style>
 :root{--bg:#F6F4EF;--card:#fff;--ink:#1F2329;--mute:#6b7280;--line:#e6e2d8;--gold:#E0A94A;--gold2:#8A5A12;--ok:#1f7a4d;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fff4d6;--bad:#b42318;--badbg:#fde8e6}
@@ -161,7 +163,7 @@ function F5(){ return S.f5 === true; }
 function SKU(){ return S.sku === true; }   // v0.4.0: la leva DICCIONARIO_SKU_ON del borde (/estado sku:true)
 var IX = {};
 var perfil = null, vista = null, detalle = null, trabajo = null, borrador = null, emp = 'BKS', ESTADO_RED = '', PEND = [];
-var F = { q: '', fam: '', est: '', sel: {} }, PC = { q: '' };
+var F = { q: '', fam: '', est: '', sel: {} }, PC = { q: '' }, SC = { q: '', ord: 'gasto' };   // v0.4.0: SC = «Sin cuánto trae»
 function guarda(){ if (!CLAVE) return; try { localStorage.setItem(CLAVE + 'estado', JSON.stringify(S)); localStorage.setItem(CLAVE + 'pend', JSON.stringify(PEND)); } catch (e) {} }
 function recupera(){ if (!CLAVE) return; try { var x = JSON.parse(localStorage.getItem(CLAVE + 'estado') || 'null'); if (x && x.productos) S = x; PEND = JSON.parse(localStorage.getItem(CLAVE + 'pend') || '[]') || []; } catch (e) {} }
 function indexa(){
@@ -602,12 +604,19 @@ function cartaPropuesta(p, c){
 }
 /* v0.3.0 · F5 · «Sin cuánto trae» (compras): abre el «¿Es X, 1 CAJA = …?» con el producto ya elegido */
 function vSinCuanto(){
-  var xs = sinCuanto().map(function(c){ return { c: c, g: gastoDe(c.rut_proveedor, c.codigo) }; }).sort(function(a, b){ return b.g.g - a.g.g || b.g.n - a.g.n; });
-  return '<div class="q0">Sin cuánto trae</div><div class="q0sub">Códigos ya ligados a su producto, pero sin el número de cada unidad de la factura: sin él no se sabe cuánto entra ni cuánto cuesta para la receta. Primero los de más gasto.</div>' +
+  var q = normN(SC.q).trim(), todos = sinCuanto();
+  var xs = todos.filter(function(c){ if (!q) return true; var p = IX.prod[c.producto_id];   // v0.4.0: la búsqueda
+      return normN(p ? nombreDe(p) : '').indexOf(q) >= 0 || normN(c.codigo).indexOf(q) >= 0 || normN(c.nombre_factura || '').indexOf(q) >= 0 || lineasDe(c.rut_proveedor, c.codigo).some(function(l){ return normN(l.nombre).indexOf(q) >= 0; }); })
+    .map(function(c){ return { c: c, g: gastoDe(c.rut_proveedor, c.codigo), n: IX.prod[c.producto_id] ? nombreDe(IX.prod[c.producto_id]) : '' }; })
+    .sort(SC.ord === 'az' ? function(a, b){ return a.n < b.n ? -1 : a.n > b.n ? 1 : (a.c.codigo < b.c.codigo ? -1 : 1); } : function(a, b){ return b.g.g - a.g.g || b.g.n - a.g.n; });
+  return '<div class="q0">Sin cuánto trae</div><div class="q0sub">Códigos ya ligados a su producto, pero sin el número de cada unidad de la factura: sin él no se sabe cuánto entra ni cuánto cuesta para la receta.</div>' +
+    '<div class="blk"><div class="fila"><input type="search" id="scq" placeholder="Busca por nombre o código" value="' + esc(SC.q) + '" style="flex:1;min-width:220px">' +
+    '<select id="scord"><option value="gasto"' + (SC.ord !== 'az' ? ' selected' : '') + '>Primero los de más gasto</option><option value="az"' + (SC.ord === 'az' ? ' selected' : '') + '>Por nombre (A-Z)</option></select></div>' +
+    '<div class="muted" style="margin-top:8px">' + xs.length + (xs.length === 1 ? ' código' : ' códigos') + (q ? ' de ' + todos.length : '') + '</div></div>' +
     (xs.length ? xs.slice(0, 200).map(function(x){ var c = x.c, p = IX.prod[c.producto_id], l = lineasDe(c.rut_proveedor, c.codigo)[0]; var us = {}; lineasDe(c.rut_proveedor, c.codigo).forEach(function(y){ if (!(Number((c.unidades || {})[y.unidad]) > 0)) us[y.unidad] = 1; });
       return '<div class="item" data-sincu="' + esc(c.rut_proveedor + '|' + c.codigo) + '"><span class="ico">📦</span><div style="flex:1"><b>' + esc(nombreDe(p)) + '</b><div class="muted">' + esc(provNombre(c.rut_proveedor)) + ' · ' + esc(l ? l.nombre : (c.nombre_factura || c.codigo)) + ' · <span class="mono">' + esc(c.codigo) + '</span> · falta ' + esc(Object.keys(us).join(', ')) +
         (x.g.n ? ' · $ ' + fmt(x.g.g) + ' en ' + x.g.n + (x.g.n === 1 ? ' factura' : ' facturas') : '') + (c.unidades_propuestas ? ' · <b style="color:var(--warn)">propuesta enviada a Ale</b>' : '') + '</div></div><span class="btn sm primary">Cuánto trae</span></div>'; }).join('') +
-      (xs.length > 200 ? '<div class="muted">… y ' + (xs.length - 200) + ' más.</div>' : '') : '<div class="blk muted">Todos los códigos tienen su cuánto trae.</div>');
+      (xs.length > 200 ? '<div class="muted">… y ' + (xs.length - 200) + ' más: busca para acotar.</div>' : '') : '<div class="blk muted">' + (q ? 'Nada con esa búsqueda.' : 'Todos los códigos tienen su cuánto trae.') + '</div>');
 }
 /* v0.3.0 · «No es mercadería» (compras): flete, logística… no son productos. Se puede devolver a «Por crear» */
 function vFuera(){
@@ -784,6 +793,8 @@ function engancha(){
   on('#tfam', 'onchange', function(ev){ trabajo.familia = ev.target.value.trim(); pinta(); });
   on('#tutm', 'onchange', function(ev){ trabajo.utm = ev.target.value; pinta(); });
   on('[data-crearok]', 'onclick', crearPedido);
+  on('#scq', 'oninput', function(ev){ SC.q = ev.target.value; var pos = ev.target.selectionStart; pinta(); var n = $('#scq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });   // v0.4.0
+  on('#scord', 'onchange', function(ev){ SC.ord = ev.target.value; pinta(); });
   all('[data-unic]', function(e){ e.onchange = function(){ var a = e.dataset.unic.split('|'), u = a.pop(), k = a.join('|'); (trabajo.uniC[k] = trabajo.uniC[k] || {})[u] = Number(e.value) || null; pinta(); }; });   // v0.4.0
   on('[data-codok]', 'onclick', confirmarCodigo);
   on('#buscaP', 'oninput', function(ev){ trabajo.buscar = ev.target.value; var pos = ev.target.selectionStart; pinta(); var n = $('#buscaP'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
