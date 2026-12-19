@@ -27,6 +27,9 @@
     borde con catalogo_scrivi (el único que conia); si Bodega Central ya tiene ese nombre, se ofrece ligar a ese SKU. Nadie escribe un SKU.
     O3 (vertice 17:23): antes de crear, el borde muestra los nombres PARECIDOS de Bodega Central («Es este: ligar» · «Ninguno: crear SKU
     nuevo»): un mismo insumo con dos SKU parte stock y costo en dos. Un SKU que ya es de otro producto se ve, pero no se puede ligar.
+    «Cuánto trae» en «Crear» (vertice 17:29, D-719 «compras crea» entero): con la leva SKU, el «Crear» de un pedido pide cuánto trae cada
+    unidad con que llegaron sus códigos en factura; después del «Crear» se manda un codigo_si por código (el mismo gesto de «Sin cuánto
+    trae»: crear no lee unidades). Sin esto el producto quedaba con «cuánto trae: ?» y había que pasar por «Sin cuánto trae».
 -->
 <style>
 :root{--bg:#F6F4EF;--card:#fff;--ink:#1F2329;--mute:#6b7280;--line:#e6e2d8;--gold:#E0A94A;--gold2:#8A5A12;--ok:#1f7a4d;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fff4d6;--bad:#b42318;--badbg:#fde8e6}
@@ -398,7 +401,7 @@ function abrirPedido(id){
   var lee = esDeFactura(p) ? leerNombre(p.generico, p.generico) : null, f = esDeFactura(p);
   trabajo = { tipo: 'pedido', p: p, generico: lee && lee.generico ? lee.generico : p.generico, caracteristica: Object.assign({}, lee && lee.generico ? lee.caracteristica : (p.caracteristica || {})),
     zonas: (p.zonas || []).slice(), familia: p.familia || '', utm: p.utm || '', prov: f ? prov0 : '', provNuevo: null, cod: f && c0 ? c0.codigo : '', corregir: !!(lee && lee.generico),
-    yaEx: yaExisten(p).map(function(q){ return q.producto_id; }), otro: false };
+    yaEx: yaExisten(p).map(function(q){ return q.producto_id; }), otro: false, uniC: {} };
   ir('crear');
 }
 /* v0.3.0 · O14 · «Sí, es ese»: el código del nacido en factura va al producto que ya existe. Abre la misma confirmación «¿Es X, 1 CAJA = …?»
@@ -449,8 +452,12 @@ function vCrear(){
         '<div class="fila" style="margin-top:12px"><span class="muted">Si no es ninguno, se crea como producto nuevo.</span><div class="esp"></div><button class="btn" data-esotro>No, es otro</button></div>';
     }
     var falta = [].concat(t.generico.trim() ? [] : ['qué es'], t.zonas.length ? [] : ['para dónde'], t.familia.trim() ? [] : ['familia'], t.utm ? [] : ['unidad de receta'],
-      t.prov ? [] : t.provNuevo ? provFalta(t.provNuevo).map(function(x){ return 'proveedor: ' + x; }) : ['a quién se compra']);
+      t.prov ? [] : t.provNuevo ? provFalta(t.provNuevo).map(function(x){ return 'proveedor: ' + x; }) : ['a quién se compra'], cuantoFalta(t) ? ['cuánto trae'] : []);
     var ok = !falta.length;
+    var cc = codsCuanto(t);   // v0.4.0
+    var cuanto = !cc.length ? '' : '<div class="blk"><h4><span class="n">4</span>Cuánto trae</h4><div class="muted">Cómo llegó en las facturas. Se guarda con el «Crear».</div>' +
+      cc.map(function(x){ return '<div style="margin-top:8px"><b>' + esc(provNombre(x.c.rut_proveedor)) + '</b> · <span class="mono">' + esc(x.c.codigo) + '</span>' + (x.c.nombre_factura ? ' · ' + esc(x.c.nombre_factura) : '') +
+        x.unidades.map(function(u){ return '<div class="fila" style="margin-top:4px">1 <b>' + esc(u) + '</b> = <input type="number" min="0" step="any" data-unic="' + esc(x.k + '|' + u) + '" value="' + esc((t.uniC[x.k] || {})[u] || '') + '" style="width:120px"> ' + esc(t.utm || '(unidad de receta)') + '</div>'; }).join('') + '</div>'; }).join('') + '</div>';
     return atras + '<div class="q0" style="margin-top:12px">' + (esDeFactura(t.p) ? 'Crear lo que llegó en factura' : 'Crear lo que pidió cocina') + '</div>' +
       '<div class="espejo"><span class="tag">' + (esDeFactura(t.p) ? 'Llegó en factura · ' + esc(codigosTxt(t.p, 1)) : 'Lo pidió ' + esc(t.p.pidio || '—')) + '</span><div class="nombre">' + esc(nombreDe(t)) + '</div><div class="muted">para ' + esc(zonasTxt(t)) + (t.p.nota && !esDeFactura(t.p) ? ' · «' + esc(t.p.nota) + '»' : '') + '</div>' +
       '<div style="margin-top:8px"><span class="chip ' + (t.corregir ? 'on' : '') + '" data-corregir>' + (t.corregir ? 'Listo' : 'Corregir') + '</span></div></div>' +
@@ -458,7 +465,7 @@ function vCrear(){
       '<div class="blk"><h4><span class="n">1</span>Familia y unidad de receta</h4>' + selFamUtm(t) + '</div>' +
       '<div class="blk"><h4><span class="n">2</span>A quién se compra</h4><div>' + S.proveedores.map(function(v){ return '<span class="chip ' + (t.prov === v.rut_proveedor ? 'on' : '') + '" data-prov="' + esc(v.rut_proveedor) + '">' + esc(v.nombre) + '</span>'; }).join('') +
       '<span class="chip ' + (t.provNuevo ? 'on' : '') + '" data-provnuevo>+ Proveedor nuevo</span></div></div>' + (t.provNuevo ? fichaProv(t.provNuevo) : '') +
-      '<div class="blk"><h4><span class="n">3</span>Su código <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· si no lo sabes, se toma de la primera factura</span></h4><input id="codP" value="' + esc(t.cod) + '" placeholder="opcional" style="width:100%"></div>' +
+      '<div class="blk"><h4><span class="n">3</span>Su código <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· si no lo sabes, se toma de la primera factura</span></h4><input id="codP" value="' + esc(t.cod) + '" placeholder="opcional" style="width:100%"></div>' + cuanto +
       '<div class="fila"><span class="muted">' + (ok ? 'Ale lo aprueba.' : 'Falta: ' + esc(falta.join(', '))) + '</span><div class="esp"></div><button class="btn primary" data-crearok ' + (ok ? '' : 'disabled') + '>Crear</button></div>';
   }
   var rec = t.rec && IX.prod[t.rec]; var utm = rec ? rec.utm : t.utm;
@@ -502,6 +509,12 @@ function vCrear(){
     '<div class="fila" style="margin-top:10px"><button class="btn primary" data-codok ' + (ok2 ? '' : 'disabled') + '>Sí</button></div>' +
     (ok2 ? '' : '<div class="muted" style="margin-top:8px">Falta: ' + esc(falta2.join(', ')) + '</div>') + '</div>';
 }
+/* v0.4.0 · «cuánto trae» en «Crear»: los códigos del pedido con una unidad de factura sin número (sólo con la leva SKU) */
+function codsCuanto(t){ if (!SKU()) return [];
+  return (IX.codsDe[t.p.producto_id] || []).map(function(c){ var k = c.rut_proveedor + '|' + c.codigo, us = c.unidades || {}, vistas = [];
+    (IX.lin[k] || []).forEach(function(l){ if (l.unidad && vistas.indexOf(l.unidad) < 0 && !(Number(us[l.unidad]) > 0)) vistas.push(l.unidad); });
+    return { k: k, c: c, unidades: vistas }; }).filter(function(x){ return x.unidades.length; }); }
+function cuantoFalta(t){ return codsCuanto(t).some(function(x){ return x.unidades.some(function(u){ return !(Number((t.uniC[x.k] || {})[u]) > 0); }); }); }
 function crearPedido(){
   var t = trabajo; var p = { gesto: 'crear', producto_id: t.p.producto_id, familia: t.familia.trim(), utm: t.utm };
   if (t.corregir) { p.generico = t.generico; p.caracteristica = t.caracteristica; }
@@ -510,7 +523,12 @@ function crearPedido(){
   // O11 (banco 52ec3f81): un código que ya es de este producto no se manda otra vez (la porta lo reescribiría sin el nombre de la factura)
   var yaSuyo = (IX.codsDe[t.p.producto_id] || []).some(function(c){ return c.codigo === t.cod.trim() && (!t.prov || c.rut_proveedor === t.prov); });
   if (t.cod.trim() && !yaSuyo) p.codigo = t.cod.trim();
-  gesto(p, function(j){ if (j.ok) { trabajo = null; if (SKU() && !j.ya) abrirSku(p.producto_id, p.familia); else ir('porcrear'); } });   // v0.4.0: con la leva SKU, después del «Crear» se da el SKU
+  var cola = codsCuanto(t).map(function(x){ var u = {}; x.unidades.forEach(function(k){ u[k] = Number(t.uniC[x.k][k]); }); Object.keys(x.c.unidades || {}).forEach(function(k){ if (!(k in u)) u[k] = x.c.unidades[k]; });
+    return { gesto: 'codigo_si', producto_id: t.p.producto_id, rut_proveedor: x.c.rut_proveedor, codigo: x.c.codigo, unidades: u }; });
+  gesto(p, function(j){ if (!j.ok) return; trabajo = null;
+    // v0.4.0: «cuánto trae» de cada código (codigo_si, uno tras otro), y después, con la leva SKU, el SKU
+    cola.reduce(function(pr, x){ return pr.then(function(){ return gesto(x); }); }, Promise.resolve())
+      .then(function(){ if (SKU() && !j.ya) abrirSku(p.producto_id, p.familia); else ir('porcrear'); }); });
 }
 function provPayload(o){ var x = {}; PROV_CAMPOS.forEach(function(k){ x[k[0]] = String(o[k[0]] || '').trim(); }); x.nombre = x.razon_social; return x; }
 function confirmarCodigo(){
@@ -766,6 +784,7 @@ function engancha(){
   on('#tfam', 'onchange', function(ev){ trabajo.familia = ev.target.value.trim(); pinta(); });
   on('#tutm', 'onchange', function(ev){ trabajo.utm = ev.target.value; pinta(); });
   on('[data-crearok]', 'onclick', crearPedido);
+  all('[data-unic]', function(e){ e.onchange = function(){ var a = e.dataset.unic.split('|'), u = a.pop(), k = a.join('|'); (trabajo.uniC[k] = trabajo.uniC[k] || {})[u] = Number(e.value) || null; pinta(); }; });   // v0.4.0
   on('[data-codok]', 'onclick', confirmarCodigo);
   on('#buscaP', 'oninput', function(ev){ trabajo.buscar = ev.target.value; var pos = ev.target.selectionStart; pinta(); var n = $('#buscaP'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
   all('[data-rec]', function(e){ e.onclick = function(){ var p = IX.prod[e.dataset.rec]; trabajo.rec = p ? p.producto_id : null; if (p) { trabajo.zonas = (p.zonas || []).slice(); trabajo.familia = famRevisar(p.familia) ? '' : p.familia; } pinta(); }; });
