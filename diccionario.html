@@ -25,6 +25,8 @@
     DICCIONARIO_SKU_ON del borde encendida (/estado sku:true); apagada la página es la v0.3.2. La vista «Sin SKU», el bloque «Darle SKU» de la
     ficha (cómo llega · cuánto trae · valor · categoría · secciones), y después del «Crear» la ficha se abre para darlo. El SKU lo conia el
     borde con catalogo_scrivi (el único que conia); si Bodega Central ya tiene ese nombre, se ofrece ligar a ese SKU. Nadie escribe un SKU.
+    O3 (vertice 17:23): antes de crear, el borde muestra los nombres PARECIDOS de Bodega Central («Es este: ligar» · «Ninguno: crear SKU
+    nuevo»): un mismo insumo con dos SKU parte stock y costo en dos. Un SKU que ya es de otro producto se ve, pero no se puede ligar.
 -->
 <style>
 :root{--bg:#F6F4EF;--card:#fff;--ink:#1F2329;--mute:#6b7280;--line:#e6e2d8;--gold:#E0A94A;--gold2:#8A5A12;--ok:#1f7a4d;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fff4d6;--bad:#b42318;--badbg:#fde8e6}
@@ -123,7 +125,7 @@ var ERRORES = {
   mismo_producto: 'Es el mismo producto.', desde_falta: 'Falta de qué producto viene el código.', codigo_no_fuera: 'Ese código ya no está en «No es mercadería»: refresca.',
   codigo_desconocido: 'Ese código no llegó en ninguna factura.', codigo_falta: 'Falta el código o el RUT.',
   // v0.4.0 · «Darle SKU» (sólo con la leva SKU del borde encendida)
-  sku_apagado: 'Dar SKU todavía no está encendido.', duplicado_bc: 'Bodega Central ya tiene un insumo con ese nombre.', bc_rechazo: 'Bodega Central no lo aceptó: ',
+  sku_apagado: 'Dar SKU todavía no está encendido.', duplicado_bc: 'Bodega Central ya tiene un insumo con ese nombre.', parecidos_bc: 'Bodega Central tiene nombres parecidos: revisa si es alguno.', bc_rechazo: 'Bodega Central no lo aceptó: ',
   estado_no_admite: 'Sólo un producto creado (por aprobar o activo) recibe SKU.', ya_tiene_sku: 'Ese producto ya tiene SKU: refresca.', sku_de_otro_producto: 'Ese SKU ya es de otro producto.',
   sku_no_existe: 'Ese SKU no está en Bodega Central.', sku_invalido: 'SKU no válido.', empresa_desconocida: 'Este local no tiene empresa en Bodega Central.', producto_sin_utm: 'Al producto le falta la unidad de receta: corrígelo primero.',
   producto_sin_nombre: 'Al producto le falta el nombre.', producto_inexistente: 'Ese producto no está: refresca.', falta_categoria: 'Falta la categoría.', falta_seccion: 'Falta al menos una sección.', seccion_invalida: 'Sección no válida.',
@@ -655,6 +657,7 @@ function fCorregir(p){
    sabe por la factura: cómo llega (granel, un envase, un pack de varios), cuánto trae, el valor neto, la categoría y las secciones. El
    formato, la UO y el método de conteo los arma el borde con las reglas de la ficha de Bodega Central. Nadie escribe un SKU a mano. */
 function tieneSku(p){ return (p.sku_viejo || []).length > 0; }
+function duenoSku(sku, menos){ var d = null; S.productos.forEach(function(p){ if (!d && p.producto_id !== menos && (p.sku_viejo || []).indexOf(String(sku)) >= 0) d = p; }); return d; }
 function sinSku(){ return S.productos.filter(function(p){ return (p.estado === 'por_aprobar' || p.estado === 'activo') && !tieneSku(p); })
   .sort(function(a, b){ return nombreDe(a) < nombreDe(b) ? -1 : 1; }); }
 var normCat = function(s){ return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ''); };
@@ -683,8 +686,14 @@ function fSku(p){
   if (p.estado !== 'por_aprobar' && p.estado !== 'activo') return '';
   if (!trabajo || trabajo.tipo !== 'sku' || trabajo.id !== p.producto_id) return '<div class="semaf warn" style="margin:10px 0"><b class="big">Sin SKU de Bodega Central</b>Sin SKU no entra en las recetas.<div class="fila" style="margin-top:8px"><div class="esp"></div><button class="btn primary" data-skuabre="' + esc(p.producto_id) + '">Darle SKU</button></div></div>';
   var t = trabajo, u = p.utm || '', cs = (S.bc && S.bc.categorias) || [], ss = (S.bc && S.bc.secciones) || [];
-  if (t.dup) return '<div class="semaf warn"><b class="big">Bodega Central ya tiene «' + esc(nombreDe(p)) + '»' + (t.dup.sku ? ': SKU ' + esc(t.dup.sku) : '') + '</b>' + esc(t.dup.mensaje || '') +
-    '<div class="fila" style="margin-top:10px"><button class="btn ghost" data-skuno>Volver</button><div class="esp"></div>' + (t.dup.sku ? '<button class="btn primary" data-skuliga="' + esc(t.dup.sku) + '">Sí, es ese: ligar al SKU ' + esc(t.dup.sku) + '</button>' : '') + '</div></div>';
+  if (t.dup) { var dd = t.dup.sku ? duenoSku(t.dup.sku, p.producto_id) : null;
+    return '<div class="semaf warn"><b class="big">Bodega Central ya tiene «' + esc(nombreDe(p)) + '»' + (t.dup.sku ? ': SKU ' + esc(t.dup.sku) : '') + '</b>' + esc(t.dup.mensaje || '') +
+    (dd ? '<div style="margin-top:6px">Ese SKU ya es de <b>' + esc(nombreDe(dd)) + '</b>: si es el mismo insumo, corrige ese producto en vez de crear otro.</div>' : '') +
+    '<div class="fila" style="margin-top:10px"><button class="btn ghost" data-skuno>Volver</button><div class="esp"></div>' + (t.dup.sku && !dd ? '<button class="btn primary" data-skuliga="' + esc(t.dup.sku) + '">Sí, es ese: ligar al SKU ' + esc(t.dup.sku) + '</button>' : '') + '</div></div>'; }
+  if (t.parecidos) return '<div class="semaf warn"><b class="big">Bodega Central tiene nombres parecidos</b>Antes de crear un SKU nuevo para «' + esc(nombreDe(p)) + '»: ¿es alguno de estos?' +
+    '<table style="margin-top:8px"><tbody>' + t.parecidos.map(function(x){ var d = duenoSku(x.sku, p.producto_id);
+      return '<tr><td><span class="mono">' + esc(x.sku) + '</span> · <b>' + esc(x.descripcion) + '</b>' + (d ? '<div class="muted">ya es de ' + esc(nombreDe(d)) + '</div>' : '') + '</td><td class="num">' + (d ? '' : '<button class="btn sm primary" data-skuliga="' + esc(x.sku) + '">Es este: ligar</button>') + '</td></tr>'; }).join('') + '</tbody></table>' +
+    '<div class="fila" style="margin-top:10px"><button class="btn ghost" data-skuno>Volver</button><div class="esp"></div><button class="btn" data-skunuevo>Ninguno: crear SKU nuevo</button></div></div>';
   var ch = function(v, txt){ return '<span class="chip ' + (t.arch === v ? 'on' : '') + '" data-skuarch="' + v + '">' + txt + '</span>'; };
   var falta = skuFalta(t);
   var unidad = esc(u === 'Unidad' ? 'unidades' : u === 'CC' ? 'cc' : 'gr');
@@ -699,11 +708,12 @@ function fSku(p){
     (skuResumen(t, u) ? '<div class="muted" style="margin-top:10px">' + esc(skuResumen(t, u)) + '</div>' : '') +
     '<div class="fila" style="margin-top:12px"><span class="muted">' + (falta.length ? 'Falta: ' + esc(falta.join(', ')) : 'El SKU lo da el sistema.') + '</span><div class="esp"></div><button class="btn ghost" data-skuno>Cancelar</button><button class="btn primary" data-skuok ' + (falta.length ? 'disabled' : '') + '>Dar SKU</button></div></div>';
 }
-function abrirSku(id, fam){ var p = IX.prod[id]; if (!p) return; trabajo = { tipo: 'sku', id: id, arch: '', envase: '', pack: '', n: '', q: '', valor: '', categoria: catDeFamilia(fam || p.familia), secciones: [], uid: uidNuevo(), dup: null }; ir('ficha', id); }
+function abrirSku(id, fam){ var p = IX.prod[id]; if (!p) return; trabajo = { tipo: 'sku', id: id, arch: '', envase: '', pack: '', n: '', q: '', valor: '', categoria: catDeFamilia(fam || p.familia), secciones: [], uid: uidNuevo(), dup: null, parecidos: null }; ir('ficha', id); }
 function darSku(bc, uid){ var t = trabajo; var id = t.id;
   gesto({ gesto: 'dar_sku', uid: uid, producto_id: id, bc: bc }, function(j){
     if (j.ok) { toast(j.ya ? 'Ya tenía el SKU ' + j.sku + '.' : j.coniato ? 'SKU ' + j.sku + ' creado en Bodega Central.' : 'Ligado al SKU ' + j.sku + '.', 6000); if (trabajo && trabajo.id === id) trabajo = null; return; }
-    if (j.error === 'duplicado_bc' && trabajo && trabajo.id === id) { trabajo.dup = { sku: j.sku_existente, mensaje: j.mensaje }; pinta(); }
+    if (j.error === 'duplicado_bc' && trabajo && trabajo.id === id) { trabajo.parecidos = null; trabajo.dup = { sku: j.sku_existente, mensaje: j.mensaje }; pinta(); }
+    if (j.error === 'parecidos_bc' && trabajo && trabajo.id === id && (j.parecidos || []).length) { trabajo.parecidos = j.parecidos; pinta(); }
   }); }
 
 /* ---------- 4 · BODEGA: recibe ---------- */
@@ -795,7 +805,8 @@ function engancha(){
   [['#skPack', 'pack'], ['#skN', 'n'], ['#skEnv', 'envase'], ['#skQ', 'q'], ['#skV', 'valor']].forEach(function(x){ on(x[0], 'onchange', function(ev){ trabajo[x[1]] = ev.target.value; pinta(); }); });
   on('#skCat', 'onchange', function(ev){ trabajo.categoria = ev.target.value; pinta(); });
   all('[data-sksec]', function(e){ e.onclick = function(){ var a = trabajo.secciones, s = e.dataset.sksec, i = a.indexOf(s); if (i >= 0) a.splice(i, 1); else a.push(s); pinta(); }; });
-  on('[data-skuno]', 'onclick', function(){ if (trabajo && trabajo.dup) { trabajo.dup = null; pinta(); } else { trabajo = null; pinta(); } });
+  on('[data-skuno]', 'onclick', function(){ if (trabajo && (trabajo.dup || trabajo.parecidos)) { trabajo.dup = null; trabajo.parecidos = null; pinta(); } else { trabajo = null; pinta(); } });
+  on('[data-skunuevo]', 'onclick', function(){ var b = bcDe(trabajo); b.nuevo_confirmado = true; darSku(b, trabajo.uid); });   // O3: el mismo uid: todavía no se conió nada
   on('[data-skuok]', 'onclick', function(){ if (skuFalta(trabajo).length) return; darSku(bcDe(trabajo), trabajo.uid); });
   all('[data-skuliga]', function(e){ e.onclick = function(){ darSku({ ligar_sku: e.dataset.skuliga }, uidNuevo()); }; });
   on('[data-acompras]', 'onclick', function(){ gesto({ gesto: 'recepcion', rut_proveedor: ING.prov, codigo: ING.codigo, nombre_factura: ING.nombre }, function(j){ if (j.ok) { toast('Pasó a compras, a «Por crear».'); ING.v = null; } }); });
