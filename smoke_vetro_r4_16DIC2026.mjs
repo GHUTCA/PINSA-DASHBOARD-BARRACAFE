@@ -188,7 +188,7 @@ const mondoSL = (src) => {
 }
 
 // ── le versioni ──────────────────────────────────────────────────────────────────────────────────────
-ok('ver sala_nueva: meta e ripiego di SN_VER dicono .137', /<meta name="ver" content="sala_nueva v0\.15\.98\.137 /.test(SNH) && /return 'sala_nueva v0\.15\.98\.137'; \}\)\(\);/.test(SNH));
+ok('ver sala_nueva: meta e ripiego di SN_VER dicono .145 (20-dic, ribasata sulla .144)', /<meta name="ver" content="sala_nueva v0\.15\.98\.145 /.test(SNH) && /return 'sala_nueva v0\.15\.98\.145'; \}\)\(\);/.test(SNH));
 ok('ver jl: id="ver" e ripiego di JL_VER dicono v0.6.102', /id="ver">jl v0\.6\.102</.test(JL) && /return 'jl v0\.6\.102'; \}\)\(\);/.test(JL));
 
 console.log((r ? '🔴' : '🟢') + ' smoke R4 vetro: ' + v + ' verdi, ' + r + ' rossi');

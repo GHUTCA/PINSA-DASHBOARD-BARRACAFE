@@ -80,7 +80,7 @@ ok('L CANDELARIA: il nome così com\'è (come il bordo), non CDL', mondoSN({ lev
   const hq = testo(w.snRfFasciaHtml(z, Math.round(10980 * 0.9)));
   ok('D con un descuento scelto nel cobro «Faltan» è l\'importo di «Queda» ($9.882), e dice il resto senza descuento', hq.indexOf('Faltan $9.882: 2× Jugo Mango') === 0 && /Con el descuento · sin descuento \$10\.980 · Ya pagaron \$52\.780/.test(hq), hq);
   ok('D senza descuento (cobra = resto) la riga piccola non cambia', !/descuento/.test(testo(w.snRfFasciaHtml(z, 10980))));
-  ok('D in c1Centro la fascia riceve cons(saldoPieno()), la stessa espressione di «Queda»', /snRfFasciaHtml\(x,cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro')) && /<span>Queda<\/span><b>'\+P\(cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro')));
+  ok('D in c1Centro la fascia riceve cons(saldoPieno()), la stessa espressione di «Queda»', /snRfFasciaHtml\(x,cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro')) && /<span>(Queda|'\+\(!CB\.pagos\.length&&!pct\(\)\?'A pagar':'Queda'\)\+')<\/span><b>'\+P\(cons\(saldoPieno\(\)\)\)/.test(fS('c1Centro'))   /* [20-dic] dalla .140 di #120 l'etichetta può dire «A pagar» (Precio La Lista): l'importo resta cons(saldoPieno()) */);
 }
 // E · esatti: questo telefono ha cobrato con «Lo mío» tutte le righe tranne i jugos
 {
@@ -148,8 +148,8 @@ ok('L CANDELARIA: il nome così com\'è (come il bordo), non CDL', mondoSN({ lev
   ok('O in snCobroEnvia il ricordo sta prima che la scelta si azzeri, solo se non è un dedup', /if \(!_dupP && typeof snRfRicorda === 'function'\) snRfRicorda\(m, _xm, _s1\);[^\n]*\n\s*if \(_s1\) _s1\.sel = \[\];/.test(fS('snCobroEnvia')));
   ok('O nessuna scrittura nuova: le funzioni snRf* non chiamano la rete', !/fetch|snPost|XMLHttp/.test(FN_SN.filter((n) => /^snRf/.test(n)).map(fS).join('\n')));
 }
-ok('V sala_nueva v0.15.98.136 nel meta, «prima: .135»', /<meta name="ver" content="sala_nueva v0\.15\.98\.136 · 16-dic · #125 R1[^"]*· prima: sala_nueva v0\.15\.98\.135 /.test(SNH));
-ok('V il ripiego di SN_VER dice .136', /return 'sala_nueva v0\.15\.98\.136'; \}\)\(\);/.test(SNH));
+ok('V sala_nueva v0.15.98.145 nel meta (R1+R2 e R4 ribasati, 20-dic), «prima: .144»', /<meta name="ver" content="sala_nueva v0\.15\.98\.145 · 20-dic · #125 R1\+R2[^"]*· prima: sala_nueva v0\.15\.98\.144 /.test(SNH));
+ok('V il ripiego di SN_VER dice .145', /return 'sala_nueva v0\.15\.98\.145'; \}\)\(\);/.test(SNH));
 
 // ── R2 · il JL ───────────────────────────────────────────────────────────────────────────────────────
 const FN_JL = ['salFlag', 'salLocale', 'slOn', 'slRighe', 'slHtml', 'slGiro'];
@@ -240,6 +240,6 @@ for (const val of ['1', 'TRUE', 'BKS', 'RSC,BKS']) {
   ok('J3 il giro: ogni JL_POLL_MS a pagina visibile', /setTimeout\(slGiro, 2500\); setInterval\(function \(\) \{ if \(!document\.hidden\) slGiro\(\); \}, JL_POLL_MS\);/.test(JL));
   ok('J3 N = 15 con nome', /var SL_ROJO_MIN = 15;/.test(JL));
 }
-ok('V jl v0.6.101 (id="ver" e il ripiego di JL_VER)', /id="ver">jl v0\.6\.101</.test(JL) && /return 'jl v0\.6\.101'; \}\)\(\);/.test(JL));
+ok('V jl v0.6.102 (id="ver" e il ripiego di JL_VER: R1+R2 .101 e R4 .102 insieme, 20-dic)', /id="ver">jl v0\.6\.102</.test(JL) && /return 'jl v0\.6\.102'; \}\)\(\);/.test(JL));
 console.log(v + ' verdi · ' + r + ' rossi');
 process.exit(r ? 1 : 0);
