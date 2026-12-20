@@ -10,7 +10,7 @@ const fJ = fnDi(JL), vJ = varDi(JL), fS = fnDi(SNH);
 let v = 0, r = 0; const ok = (n, c, x) => { if (c) v++; else { r++; console.log('ROSSO', n, String(JSON.stringify(x)).slice(0, 500)); } };
 
 // ── il JL ──────────────────────────────────────────────────────────────────────────────────────────────
-const FN_JL = ['jlEntraLeva', 'salFlag', 'salLocale', 'jlLevaLocali', 'cuOn', 'cuEs', 'cuDati', 'cuMontoEsito', 'cuNombre', 'cuDia', 'cuMaxRol', 'cuMax', 'cuEleg', 'cuSel', 'cuUnitaRol',
+const FN_JL = ['jlEntraLeva', 'salFlag', 'salLocale', 'jlLevaLocali', 'cuOn', ...(/function cuOnP\(/.test(JL) ? ['cuMesaOk', 'cuOnP'] : []), 'cuEs', 'cuDati', 'cuMontoEsito', 'cuNombre', 'cuDia', 'cuMaxRol', 'cuMax', 'cuEleg', 'cuSel', 'cuUnitaRol',
   'cuUnita', 'cuRegalo', 'cuConsumo', 'cuFalta', 'cuInDubbio', 'cuPiu', 'cuCard', 'cuGesto', 'petPend', 'petMesas', 'petPost', 'petGesto', 'petEsito', 'petTipoOk', 'petEsFam',
   'petSinPorque', 'petDettaglio', 'petClase', 'petTitolo', 'petMotivo', 'petCosa', 'petEsce', 'petApri', 'petLista', 'petPorqueHtml'];
 const mondoJL = ({ salud, qs = '', demo = false, rete = null }) => {
@@ -144,7 +144,7 @@ ok('V jl v0.6.100', /id="ver">jl v0\.6\.100</.test(JL));
 const mondoSN = ({ cumple, pet, jl = false, local = 'BKS' }) => new Function([
   'var VV = { LOCAL: ' + JSON.stringify(local) + ' }, SNJL = ' + jl + ';',
   fS('snSoloPlazaLeva'), 'var SN = { cumple: snSoloPlazaLeva(' + JSON.stringify(cumple) + '), pet: ' + JSON.stringify(pet) + ' };',
-  fS('snJlEsc'), fS('snPetOn'), fS('snCumpleOn'), fS('snCumpleRigaHtml'), 'return { SN: SN, snCumpleRigaHtml: snCumpleRigaHtml };'].join('\n'))();
+  fS('snJlEsc'), fS('snPetOn'), fS('snCumpleOn'), ...(/function snSocioProvaMesa\(/.test(SNH) ? [fS('snSocioProvaLista'), fS('snSocioProvaMesa')] : []), fS('snCumpleRigaHtml'), 'return { SN: SN, snCumpleRigaHtml: snCumpleRigaHtml };'].join('\n'))();
 const MESA = { m: '81', juntas: [] };
 for (const val of ['', '0', 'RSC']) ok('S spenta "' + val + '": nessuna riga', mondoSN({ cumple: val, pet: [CUMPLE()] }).snCumpleRigaHtml(MESA) === '');
 ok('S PETICION spenta (pet null): nessuna riga', mondoSN({ cumple: '1', pet: null }).snCumpleRigaHtml(MESA) === '');
