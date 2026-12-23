@@ -111,6 +111,11 @@
          y con una fila «Hoy» que dice SÓLO el nivel OBJ 3 de hoy en cobrado (no está en la testata); sin obj3, «nivel: sin dato»;
        · queda todo lo de v0.1.3.x: la testata en cobrado con y sin tendencia (sólo medida 'cobrado'), «se está calculando la nueva fórmula»,
          la orientativa, los días especiales, la privacidad por local y usuario con los huecos 3 y 5 cerrados. Mismas rutas, ninguna nueva.
+     v0.1.12 (23-dic, #123, rojo R1 del banco del vidrio sobre 7a8a8a77): Presupuesto pide SIEMPRE presupuesto_ale:<AAAA>; AAAA lo da
+       anioPresupuesto() (una sola función): el año de Santiago, +1 en diciembre (el 2027 se carga el 29-dic y se mira el 29-31: antes
+       el borde contestaba con el año en curso y la pantalla decía «Aún no hay presupuesto cargado», falso). La clave guardada lleva el año.
+       valor.ok false = «No se pudo leer el presupuesto» con el motivo (no «no hay presupuesto»). sin_datos de un mes ya empezado =
+       «aún sin documentos este mes». Estadística no se toca.
      v0.1.11 (23-dic, #123, D-727 22-dic 19:50-20:0x): DOS mosaicos nuevos al lado de Pregúntale, con el estilo de SOCIOS en un <style id="ep-estilo">
        aparte (separable: si el estilo no pasa se cambia ese bloque, no el flujo). Nada más cambia.
        · ESTADÍSTICA (mockup v2, cff5ffd7): Ale no pregunta, ELIGE. Cinco pasos: ¿Cuánto vendí? › Categoría o Producto (segmentos) › la categoría
@@ -552,7 +557,7 @@ button.ep-pr{cursor:pointer}
   </div>
 
   <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.11 · 23-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.12 · 23-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -1780,10 +1785,19 @@ function leeSalud(){
 }
 /* EL LECTOR DEL PRESUPUESTO: una sola función dice de dónde se lee y qué forma vale (contrato del vertice 23-dic 16:1x: id exacto
    presupuesto_ale en /socios/luz, respuesta {ok, local, anio, version, sha1, leido_en, filas}); presupuestoDe() es el único que la abre. */
+/* v0.1.12 · rojo R1 del banco (vertice 17:0x): el año del presupuesto que se pide, SIEMPRE explícito. Es el año de Santiago (no el de UTC),
+   +1 en diciembre: en diciembre el presupuesto que cuenta es el del año que viene (el de 2027 se carga el 29-dic y se mira el 29-31). */
+function anioPresupuesto(){
+  var p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit' }).formatToParts(new Date(Date.now()));
+  var y = 0, m = 0; p.forEach(function(x){ if (x.type === 'year') y = +x.value; if (x.type === 'month') m = +x.value; });
+  return m === 12 ? y + 1 : y;
+}
 function lectorPresupuesto(){
+  var a = anioPresupuesto();
   return {
-    clave: 'pres',
-    ruta: '/socios/luz?loc=' + encodeURIComponent(LOC) + '&q=presupuesto_ale',
+    clave: 'pres:' + a,   // una clave por año: lo guardado de otro año nunca se dibuja como éste
+    anio: a,
+    ruta: '/socios/luz?loc=' + encodeURIComponent(LOC) + '&q=' + encodeURIComponent('presupuesto_ale:' + a),
     ok: function(r){ return !!r && typeof r === 'object' && (r.estado === 'no_entiendo' || r.estado === 'no_esta' || Array.isArray(r.filas) || (!!r.valor && typeof r.valor === 'object' && Array.isArray(r.valor.filas))); }
   };
 }
@@ -1796,7 +1810,9 @@ function leePres(){
    real queda null cuando el borde lo manda null: nunca un cero. */
 function presupuestoDe(res){
   if (!res || typeof res !== 'object') return { estado: null, filas: [] };
-  if (res.estado === 'no_entiendo' && res.pregunta !== 'presupuesto_ale') return { estado: 'apagada', filas: [] };
+  if (res.estado === 'no_entiendo' && !/^presupuesto_ale(:|$)/.test(String(res.pregunta || ''))) return { estado: 'apagada', filas: [] };
+  /* v0.1.12 (vertice 17:0x): valor.ok false (o no_esta sin valor) = el borde no pudo leerlo: se dice eso, no «no hay presupuesto» */
+  if ((res.valor && typeof res.valor === 'object' && res.valor.ok === false) || (res.estado === 'no_esta' && !res.valor)) return { estado: 'no_leido', motivo: res.falta ? String(res.falta) : '', filas: [] };
   var src = Array.isArray(res.filas) ? res : (res.valor && typeof res.valor === 'object' && Array.isArray(res.valor.filas) ? res.valor : null);
   if (!src) return { estado: 'sin_cargar', filas: [] };
   var filas = src.filas.filter(function(f){ return f && typeof f === 'object' && (f.local == null || String(f.local).toUpperCase() === LOC) && /^\d{4}-\d{2}/.test(String(f.anno_mes || '')) && num(f.presupuesto) != null; })
@@ -1810,7 +1826,11 @@ var PRES = { vista: 'mes', mes: '', sec: '' };
 var PRES_ESTADO = { sin_regla: 'sin regla para medirlo', a_fin_de_mes: 'se mide a fin de mes', sin_fuente: 'sin fuente en el sistema', futuro: 'el mes aún no empieza',
   sin_datos: 'aún sin documentos', en_curso: 'en curso', cerrado: 'cerrado' };
 function mesL(m){ return MESES[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4); }
-function estadoTxt(e, mes){ return e === 'sin_datos' && mes ? 'aún sin documentos: se llena desde el 1 de ' + MESES[+mes.slice(5, 7) - 1] : (PRES_ESTADO[e] || e || 'sin estado'); }
+/* v0.1.12 (vertice 17:0x): sin_datos de un mes que ya empezó = «aún sin documentos este mes»; sólo uno que no empezó «se llena desde el 1 de…» */
+function estadoTxt(e, mes){
+  if (e === 'sin_datos' && mes) return mes <= diaOperativoHoy().slice(0, 7) ? 'aún sin documentos este mes' : 'aún sin documentos: se llena desde el 1 de ' + MESES[+mes.slice(5, 7) - 1];
+  return PRES_ESTADO[e] || e || 'sin estado';
+}
 /* la suma de un grupo de filas: real sólo de lo que se mide; cuántas se miden; los estados de las que no */
 function agg(F){
   var a = { n: F.length, pres: 0, nMed: 0, real: 0, presMed: 0, no: {} };
@@ -1844,6 +1864,7 @@ function pintaPres(){
   if (!presOn()) { el.innerHTML = h + '<div class="ep-vacio"><b>Presupuesto</b>' + esc(EST_APAGADA) + '</div>'; return; }
   if (P.estado === 'apagada' || (FALLO[L.clave] && /^(leva_spenta|http_404)$/.test(FALLO[L.clave].code))) { el.innerHTML = h + '<div class="ep-vacio"><b>Presupuesto</b>' + esc(EST_APAGADA) + '</div>'; return; }
   if (!P.estado) { el.innerHTML = h + '<div class="ep-vacio"><b>Presupuesto</b>' + esc(VUELO[L.clave] || !FALLO[L.clave] ? 'Leyendo el presupuesto…' : porque(L.clave).l) + '</div>'; return; }
+  if (P.estado === 'no_leido') { el.innerHTML = h + '<div class="ep-vacio"><b>Presupuesto</b>No se pudo leer el presupuesto' + (P.motivo ? ': ' + esc(P.motivo) : '') + '.</div><div class="ep-pie">' + esc(sello(o, L.clave)) + '</div>'; return; }
   if (P.estado === 'sin_cargar') { el.innerHTML = h + '<div class="ep-vacio"><b>Presupuesto</b>Aún no hay presupuesto cargado.</div><div class="ep-pie">' + (o && o.res && o.res.falta ? esc(String(o.res.falta)) + ' · ' : '') + esc(sello(o, L.clave)) + '</div>'; return; }
   var meses = presMeses(P), hoyM = diaOperativoHoy().slice(0, 7);
   if (meses.indexOf(PRES.mes) < 0) PRES.mes = meses.indexOf(hoyM) >= 0 ? hoyM : (meses.filter(function(m){ return m > hoyM; })[0] || meses[meses.length - 1]);
@@ -1983,7 +2004,7 @@ if (window.PinsitaAuth && typeof PinsitaAuth.logout === 'function' && !PinsitaAu
    Antes de la sesión confirmada no se pinta nada guardado: sin usuario no hay clave (G null). */
 estrella(); frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos(); pintaEP();
 function pintaGuardado(){
-  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend', 'ayer', 'vmes', 'prod', 'gz_' + gzFecha(), 'gz_hoy', 'gz_semana', 'gz_mes', 'gz_anio', 'ls', 'ecarta', 'pres', 'salud']   /* v0.1.11 · la carta, el presupuesto y la leva de Presupuesto; cada elección de Estadística (vc:…) se lee del teléfono al elegirla */   /* v0.1.9 · banco f33f8bbb V11.1: el día del ranking, guardado, se dibuja antes de la red */.concat(anioArgs().map(function(a){ return 'an' + a.slice(5); }))
+  ['hoy', 'metas', 'mes', 'sem', 'proy', 'tend', 'ayer', 'vmes', 'prod', 'gz_' + gzFecha(), 'gz_hoy', 'gz_semana', 'gz_mes', 'gz_anio', 'ls', 'ecarta', lectorPresupuesto().clave, 'salud']   /* v0.1.11 · la carta, el presupuesto y la leva de Presupuesto; cada elección de Estadística (vc:…) se lee del teléfono al elegirla */   /* v0.1.9 · banco f33f8bbb V11.1: el día del ranking, guardado, se dibuja antes de la red */.concat(anioArgs().map(function(a){ return 'an' + a.slice(5); }))
     .forEach(function(k){ if (S[k]) return; var o = lee(k); if (o) { o.red = ''; o.cache = true; S[k] = o; } });
   frecuentes(); pintaTestata(); pintaMetricas(); pintaGraficos(); pintaEP();
   /* v0.1.4 · «Tu última pregunta»: la última respuesta guardada, con su edad («Guardada hace…»); la card queda cerrada */
@@ -2009,9 +2030,9 @@ function pintaDiag(){
   var fc = FALLO.ecarta, cv = S.ecarta && S.ecarta.res;
   L.push('Estadística (LUZ carta_estadistica): ' + (VUELO.ecarta ? 'leyendo' : fc && fc.code ? codTxt(fc) : cv ? (estApagada('ecarta', 'carta_estadistica') ? 'apagada en el borde' : String(cv.estado || 'sin estado')) + (S.ecarta.cache ? ' (guardado)' : '') : 'se lee al abrir Estadística') + (FIN.ecarta ? ' · ' + hhmm(FIN.ecarta) : '')
     + (EST.paso === 'res' ? ' · elección ' + estArg() + ': ' + (VUELO[estClave()] ? 'leyendo' : FALLO[estClave()] ? codTxt(FALLO[estClave()]) : S[estClave()] ? String(S[estClave()].res.estado || 'sin estado') : 'sin leer') : ''));
-  var fs = FALLO.salud, fp = FALLO.pres, Pd = presupuestoDe(S.pres && S.pres.res);
+  var kp = lectorPresupuesto().clave, fs = FALLO.salud, fp = FALLO[kp], Pd = presupuestoDe(S[kp] && S[kp].res);   // v0.1.12 · la clave lleva el año
   L.push('Presupuesto (leva presupuesto_ale_on de /salud): ' + (VUELO.salud ? 'leyendo' : fs && fs.code ? fs.code : S.salud ? (presOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) + (S.salud.cache ? ' (guardado)' : '') : 'sin leer')
-    + ' · LUZ presupuesto_ale: ' + (VUELO.pres ? 'leyendo' : fp && fp.code ? codTxt(fp) : Pd.estado ? Pd.estado + (Pd.estado === 'cargado' ? ' · ' + Pd.filas.length + ' filas · versión ' + Pd.version : '') : 'se lee al abrir Presupuesto'));
+    + ' · LUZ presupuesto_ale:' + anioPresupuesto() + ': ' + (VUELO[kp] ? 'leyendo' : fp && fp.code ? codTxt(fp) : Pd.estado ? Pd.estado + (Pd.estado === 'cargado' ? ' · ' + Pd.filas.length + ' filas · versión ' + Pd.version : '') : 'se lee al abrir Presupuesto'));
   var s = window.PinsitaAuth && PinsitaAuth.sesion();
   var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   L.push('día operativo: ' + diaOperativoHoy() + ' · local ' + LOC);
