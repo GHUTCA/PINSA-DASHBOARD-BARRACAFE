@@ -566,7 +566,7 @@
   <div class="top">
     <div class="top-row">
       <button class="btn-atras" id="btnAtras" title="Volver a ATALAYA (sin cerrar sesión)"><span class="fl">‹</span>ATALAYA</button>
-      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v111 · guía BC→cocina (apagada) · 25dic</span></div>
+      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v112 · guía BC→cocina (apagada) · unidad y OP · 25dic</span></div>
       <span class="ctxchip" id="ctxChip" title="Contexto">—</span>
       <span class="ubic" id="ubic">BLocal · ⛑lista+UTM</span>
       <button id="btnRecibos" title="Mis registros de hoy" style="margin-left:auto;background:none;border:1px solid var(--line);border-radius:10px;padding:4px 8px;min-width:64px;min-height:44px;font-size:19px;cursor:pointer;line-height:1.1;touch-action:manipulation;transition:transform .1s">🧾<small style="display:block;font-size:10px;font-weight:700;margin-top:2px">Mis registros</small></button>
@@ -5328,17 +5328,68 @@ function _guiaNuevoId(){
   return 'G-'+p(d.getDate())+p(d.getMonth()+1)+String(d.getFullYear()).slice(2)+'-'+_guiaDevId()+'-'+_guiaRand4();
 }
 function _guiaNuevoUid(pref){ return pref+'-'+_guiaDevId()+'-'+Date.now()+'-'+_guiaRand4(); }
+/* [v112 · correzione del vertice 11:5x] L'UNITÀ È DEL PRODOTTO, NON DEL METODO. Letto da lectura sugli Ingreso BLoc reali
+   (arrivi da BC, 1130 righe, 207 SKU): Peso→UO 208/UTM 228, Sellado→UO 285/UTM 357. La regola «UTM se peso» era falsa.
+   Ogni riga dell'invio ha un selettore UO | UTM; il default è l'ultima unità che QUESTO tablet ha usato per lo sku
+   (`pinsita_guia_unidad_sku`, scritta all'invio), altrimenti UO se il prodotto ha fattore/descrizione UO, altrimenti UTM.
+   Campi del VOCAB (BD_INSUMOS, r.~883): `uo` (UO Descripcion Principal), `utm`, `factor` (Facor UO UTM, testo con la
+   virgola delle migliaia). ⚠️ Il VOCAB_FALLBACK (senza rete) ha solo `utm`: lì non c'è UO da offrire e il default è UTM. */
+var GUIA_UNIDAD_KEY = 'pinsita_guia_unidad_sku';
+function _guiaFactorUO(sku){ var v=skuItem(sku); var f=parseFloat(String((v&&v.factor)||'').replace(/,/g,'')); return (isFinite(f) && f>0) ? f : 0; }
+function _guiaTieneUO(sku){ var v=skuItem(sku); return _guiaFactorUO(sku)>0 || !!(v && String(v.uo||'').trim()); }
+function _guiaUtmCorta(sku){
+  var u=String(skuUTM(sku)||'').trim(), n=u.toLowerCase();
+  if(n==='gr'||n==='g'||n==='grs'||n==='gramos') return 'g';
+  if(n==='cc'||n==='ml') return 'ml';
+  if(n==='unidad'||n==='unidades'||n==='un') return 'un';
+  return u || 'UTM';
+}
+function _guiaUnidadMapa(){ try{ var m=JSON.parse(localStorage.getItem(GUIA_UNIDAD_KEY)||'{}'); return (m && typeof m==='object') ? m : {}; }catch(e){ return {}; } }
+function _guiaUnidadRecordar(lineas){
+  var m=_guiaUnidadMapa();
+  lineas.forEach(function(l){ if(l && l.sku && (l.unidad==='UO'||l.unidad==='UTM')) m[l.sku]=l.unidad; });
+  try{ localStorage.setItem(GUIA_UNIDAD_KEY, JSON.stringify(m)); }catch(e){}
+}
+function _guiaUnidadDefault(sku){
+  var u=_guiaUnidadMapa()[sku];
+  if(u==='UTM') return 'UTM';
+  if(u==='UO' && _guiaTieneUO(sku)) return 'UO';
+  return _guiaTieneUO(sku) ? 'UO' : 'UTM';
+}
 function _guiaUnidadTxt(sku, u){
-  if(u==='UTM') return skuUTM(sku)||'gr';
+  if(u==='UTM') return _guiaUtmCorta(sku);
   if(u==='UO') return skuUO(sku)||'UO';
   return String(u||'');
+}
+function _guiaUnidadOpciones(sku, sel){
+  var o=[];
+  if(_guiaTieneUO(sku) || sel==='UO') o.push(['UO', (skuUO(sku)||'UO')+' (UO)']);
+  o.push(['UTM', _guiaUtmCorta(sku)+' (UTM)']);
+  return o.map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===sel?' selected':'')+'>'+esc(x[1])+'</option>'; }).join('');
 }
 function _guiaHora(ts){
   try{ var d=new Date(ts); if(isNaN(d.getTime())) return '';
     var p=function(n){ return (n<10?'0':'')+n; };
     return p(d.getDate())+'-'+p(d.getMonth()+1)+' '+p(d.getHours())+':'+p(d.getMinutes()); }catch(e){ return ''; }
 }
-function _guiaActivo(){ return !!OPERADOR && !(typeof SOLO_MAPA!=='undefined' && SOLO_MAPA); }
+/* [v112 · correzione del vertice 11:5x] il recibo è un gesto di cucina: anche l'OP (SOLO_MAPA) del locale che riceve lo
+   vede, con un avviso galleggiante sopra il Mapa (la .top è nascosta da soloMapaCSS). Per l'OP si apre SOLO il recibo:
+   niente verbi, niente inventario, niente Enviar. In BC l'OP non ha niente del guía (nemmeno la lettura). */
+function _guiaSoloMapa(){ return typeof SOLO_MAPA!=='undefined' && !!SOLO_MAPA; }
+function _guiaActivo(){ return !!OPERADOR && !(ES_BC && _guiaSoloMapa()); }
+function _guiaAvisoOp(h){
+  var a=document.getElementById('guiaAvisoOp');
+  if(!h){ if(a) a.style.display='none'; return; }
+  if(!a){
+    a=document.createElement('button'); a.id='guiaAvisoOp';
+    a.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:70;'+
+      'max-width:calc(100% - 28px);padding:10px 14px;border:none;border-radius:12px;background:var(--acento);color:#fff;'+
+      'font-weight:700;font-size:13.5px;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer;touch-action:manipulation';
+    a.onclick=abrirGuias;
+    document.body.appendChild(a);
+  }
+  a.innerHTML=h; a.style.display='';
+}
 
 /* la lettura: {ok:true, guias:[…]} = accesa · {error:'ruta_apagada'} = apagada · qualunque altra cosa = non si cambia niente */
 async function _guiaGet(code){
@@ -5382,12 +5433,24 @@ function _guiaPorRecibir(){
 }
 function pintarGuiaBtn(){
   var b=document.getElementById('guiaBtn'); if(!b) return;
-  if(ES_BC || !_guiaActivo()){ b.style.display='none'; return; }
+  if(ES_BC || !_guiaActivo()){ b.style.display='none'; _guiaAvisoOp(''); return; }
   var pend=_guiaColaLeer().filter(function(x){ return x.tipo==='recibir' && x.code===CTX_CODE; });
   var aviso=(GUIA.aviso && Date.now()<GUIA.aviso.hasta) ? GUIA.aviso.txt : '';
   var acc=(GUIA.estado==='accesa');
   var pr=acc ? _guiaPorRecibir() : [];
   var hayLista=acc && GUIA.lista.length>0;
+  var sm=_guiaSoloMapa();
+  if(sm){
+    // l'OP: l'avviso esiste solo per un guía da ricevere (o il suo recibo in viaggio, o l'esito appena arrivato)
+    b.style.display='none';
+    var n1=pr.length===1 ? pr[0].lineas.length : 0;
+    _guiaAvisoOp(pr.length===1 ? esc('📦 Te llegó la guía '+pr[0].id_entrega+' · '+n1+' producto'+(n1!==1?'s':''))
+               : pr.length>1 ? esc('📦 Te llegaron '+pr.length+' guías')
+               : pend.length ? esc('⏳ Guía '+pend[0].id+' enviando…')
+               : aviso ? esc(aviso) : '');
+    return;
+  }
+  _guiaAvisoOp('');
   if(!pr.length && !hayLista && !pend.length && !aviso){ b.style.display='none'; return; }
   var badge=function(n){ return '<span style="background:var(--acento);color:#fff;border-radius:10px;padding:1px 9px;font-size:13px;margin-left:6px">'+n+'</span>'; };
   var h;
@@ -5525,7 +5588,7 @@ function bcGuiaMontar(){
 function pintarBcGuia(){
   if(!ES_BC) return;
   var b=document.getElementById('bcGuiaBtn'), st=document.getElementById('bcGuiaEstado'); if(!b || !st) return;
-  b.style.display=(GUIA.estado==='accesa' && _guiaActivo()) ? '' : 'none';
+  b.style.display=(GUIA.estado==='accesa' && _guiaActivo() && !_guiaSoloMapa()) ? '' : 'none';
   var pend=_guiaColaLeer().filter(function(x){ return x.tipo==='enviar'; });
   var aviso=(GUIA.aviso && Date.now()<GUIA.aviso.hasta) ? GUIA.aviso.txt : '';
   var lin=pend.map(function(x){ return '⏳ Enviando guía '+x.id+' · '+x.n+' producto'+(x.n!==1?'s':'')+(x.error?(' — '+x.error+' · reintenta sola'):''); });
@@ -5556,6 +5619,7 @@ function _guiaBuscar(t){
 }
 function abrirGuiaEnviar(){
   if(!OPERADOR){ alert('Tu sesión no está activa.\nEntra desde el portal con tu PIN.'); return; }
+  if(!ES_BC || _guiaSoloMapa()) return;   // la porta si chiude anche qui, non solo nascondendo il bottone
   var d=_guiaBorrLeer();
   var nomLoc=function(k){ return (CONTEXTOS[k]&&CONTEXTOS[k].nombre)||k; };
   var pie='<input id="geNota" maxlength="500" placeholder="Nota (opcional)" style="width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;background:var(--bg);color:var(--t1);margin-bottom:10px">'+
@@ -5583,11 +5647,13 @@ function abrirGuiaEnviar(){
     else lc.innerHTML=d.lineas.map(function(l,i){
       return '<div style="display:flex;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line)">'+
         '<div style="flex:1;min-width:0"><div style="font-size:13.5px;font-weight:600;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(l.nombre)+'</div>'+
-        '<div style="font-size:11px;color:var(--t3)">SKU '+esc(l.sku)+' · en '+esc(_guiaUnidadTxt(l.sku,l.unidad))+'</div></div>'+
+        '<div style="font-size:11px;color:var(--t3)">SKU '+esc(l.sku)+'</div></div>'+
+        '<select class="ge-u" data-i="'+i+'" aria-label="Unidad" style="max-width:150px;padding:8px 6px;border:1.5px solid var(--acento);border-radius:9px;font-size:14px;font-weight:700;background:var(--panel);color:var(--t1)">'+_guiaUnidadOpciones(l.sku, l.unidad)+'</select>'+
         '<input type="number" class="ge-q" data-i="'+i+'" inputmode="decimal" step="any" min="0" value="'+esc(l.q==null?'':String(l.q))+'" placeholder="cant." style="width:78px;padding:8px;border:1px solid var(--line);border-radius:9px;font-size:15px;text-align:right;background:var(--panel);color:var(--t1)">'+
         '<button class="ge-x" data-i="'+i+'" aria-label="Quitar" style="background:none;border:none;font-size:18px;color:var(--t3);cursor:pointer;padding:6px">✕</button></div>';
     }).join('');
     lc.querySelectorAll('.ge-q').forEach(function(inp){ inp.oninput=function(){ var i=parseInt(inp.dataset.i,10); d.lineas[i].q=inp.value; inp.style.borderColor=''; _guiaBorrGuardar(d); }; });
+    lc.querySelectorAll('.ge-u').forEach(function(s){ s.onchange=function(){ var i=parseInt(s.dataset.i,10); d.lineas[i].unidad=(s.value==='UO'?'UO':'UTM'); _guiaBorrGuardar(d); }; });
     lc.querySelectorAll('.ge-x').forEach(function(x){ x.onclick=function(){ d.lineas.splice(parseInt(x.dataset.i,10),1); _guiaBorrGuardar(d); pintarLin(); }; });
     var go=ov.querySelector('#geGo'); if(go) go.textContent='🚚 Enviar'+(d.lineas.length?(' · '+d.lineas.length+' producto'+(d.lineas.length!==1?'s':'')):'');
   }
@@ -5600,7 +5666,7 @@ function abrirGuiaEnviar(){
     res.querySelectorAll('.ge-r').forEach(function(b){ b.onclick=function(){
       var sku=b.dataset.sku, v=skuItem(sku); if(!v) return;
       var ya=-1; d.lineas.forEach(function(l,i){ if(l.sku===sku) ya=i; });
-      if(ya<0){ d.lineas.push({ sku:sku, nombre:v.nombre, unidad:(esPeso(sku)?'UTM':'UO'), q:'' }); ya=d.lineas.length-1; _guiaBorrGuardar(d); }
+      if(ya<0){ d.lineas.push({ sku:sku, nombre:v.nombre, unidad:_guiaUnidadDefault(sku), q:'' }); ya=d.lineas.length-1; _guiaBorrGuardar(d); }
       busca.value=''; res.innerHTML=''; pintarLin();
       var q=ov.querySelector('.ge-q[data-i="'+ya+'"]'); if(q) q.focus();
     }; });
@@ -5614,7 +5680,7 @@ function guiaEnviar(d, ov){
   var mal=-1, lineas=d.lineas.map(function(l,i){
     var q=parseFloat(String(l.q==null?'':l.q).replace(',','.'));
     if(!isFinite(q) || q<=0){ if(mal<0) mal=i; }
-    return { linea:i+1, sku:l.sku, q:q, unidad:l.unidad };
+    return { linea:i+1, sku:l.sku, q:q, unidad:(l.unidad==='UO'?'UO':'UTM') };
   });
   if(mal>=0){ var el=ov.querySelector('.ge-q[data-i="'+mal+'"]'); if(el){ el.style.borderColor='var(--bad)'; el.focus(); }
     alert('Falta la cantidad de «'+d.lineas[mal].nombre+'» (mayor que 0).'); return; }
@@ -5623,6 +5689,7 @@ function guiaEnviar(d, ov){
   var payload={ action:'guiaEnviar', id_entrega:id, uid_gesto:_guiaNuevoUid('GE'), responsable:OPERADOR,
                 local_destino:d.local, destino:d.destino, ts:Date.now(), lineas:lineas };
   if((d.nota||'').trim()) payload.nota=d.nota.trim().slice(0,500);
+  _guiaUnidadRecordar(lineas);   // il prossimo invio di questo sku parte dall'unità usata adesso
   var c=_guiaColaLeer();
   c.push({ tipo:'enviar', code:'bc', id:id, n:lineas.length, payload:payload, borrador:d, token:_firmaSesion()||'',
            estado:'pending', ts:new Date().toISOString(), intentos:0, error:'' });
