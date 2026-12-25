@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.108</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.109</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.108'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.109'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -2223,8 +2223,272 @@ async function lsHacer() {
   jlPinta(true);
 }
 lsReset();
+/* ═══ [25-dic · v0.6.109 · PROGRAMMATRICE #125 P4 (d) · CONVENIOS · Alberto 11:16 (tope in pesos al mese, oltre il tope paga la mesa) · 11:27 (il JL
+   PROPONE, gerencia AUTORIZZA; gerencia riduce, modifica, annulla) · 11:29 (niente rinnovo da solo: rinnova solo gerencia col PIN) · vertice 13:32
+   (chi autorizza è chi ha una voce in PIN_GERENCIA_MAP: nessun nome nel codice né nel testo)] ═══
+   Il bordo è pinsita-borde ramo p125-convenio @ 70e1848b (src/convenio.js, `_convenioVerbo` · `_convenioGestione` · `_convenioLista`):
+   · LETTURA `GET /convenios/<LOC_PG>?todos=1` col token di lettura (`x-borde-token`) e il PIN della sessione del JL (`X-Caja-Pin`: la rotta vuole
+     sempre una persona, `letturaAmmessa` a LETTURE_FIRMATE_ON forzata) ⇒ { ok, dia, mes, convenios: [{ convenio_id, tipo, nombre, a_cambio_de,
+     estado, tope_mes, desde, hasta, usado_mes, residuo_mes, mes, usable }] }. Leva spenta ⇒ 404 `ruta_apagada`; senza persona 403 `credencial_requerida`.
+   · I GESTI `POST /pedido-staff/<LOCAL>`: `convenioPropone` col PIN del JL (`pin_jl`, quello della sessione: il JL propone, mai autorizza);
+     `convenioAutoriza` · `convenioRechaza` · `convenioModifica` (anche «Reducir tope»: un tope più basso) · `convenioSospende` · `convenioRiattiva` ·
+     `convenioAnula` · `convenioRinnova` SOLO col PIN di gerencia (`pin`, scritto in questo schermo, mai tenuto: si legge dal campo al tocco e il
+     campo si svuota). Un PIN di JL su un verbo di gerencia ⇒ `solo_ale`; senza la mappa ⇒ `ale_no_configurada`. Il sì: { ok, convenio_id, nombre,
+     evento, estado, tope_mes, desde, hasta } (con `ya:true` se lo stesso uid era già arrivato). Il no: { ok:false, error, mensaje, definitivo }.
+   · Qui:
+     - la sezione «Convenios» in Local, SOLO a leva `convenio_on` di /salud (salLocale, come canje_on e point_pago_on) e con la sessione del JL.
+       Spenta: `cvCard()` è '' e ogni `cv*` torna subito: nessun DOM, nessuna rete, il jl della v0.6.108;
+     - l'elenco con stato, tope del mese, residuo del mese (`residuo_mes` del bordo, mai un conto fatto qui) e `hasta`. Un `propuesto` si legge
+       «Por autorizar» e dice che non si usa in mesa;
+     - `uid_gesto` nasce nel vetro UNA volta per gesto (chiave: «nuevo», o convenio + gesto) al primo tocco, coi suoi campi congelati; il ritocco
+       dopo una rete incerta manda lo STESSO uid e gli stessi campi. Vive al massimo CV_UID_DUBBIO_MS dalla nascita (come PT_UID_DUBBIO_MS: il
+       bordo deduplica `cvg:<uid>` per sempre). Il `convenio_id` della proposta resta finché non c'è un sì: un secondo uid sullo stesso convenio
+       riceve `convenio_ya_existe`, mai un doppione;
+     - nessuna schermata aspetta la rete: la lettura ha il suo «Leyendo…» e un tetto di 5 s, il tocco il suo «…» e 8 s; nessun ritento da solo;
+       `CV.vuelo` vive solo dentro la fetch, mai mentre si scrive o si aspetta una persona;
+     - ogni frase nomina solo bottoni o campi che si vedono nello stesso momento. */
+var CV = { aperta: false, lista: null, dia: '', mes: '', err: '', faltan: 0, leyendo: false, nuevo: null, idNuevo: '', ges: null, uid: {}, ts: {}, campi: {}, vuelo: false, msg: '' };
+var CV_UID_DUBBIO_MS = 10 * 60 * 1000;
+var CV_NOM = [2, 80], CV_AC = [8, 200], CV_TOPE_MAX = 10000000;   // le forme di convenioValidaPropone del bordo
+var CV_ESTADO = { propuesto: 'Por autorizar', autorizado: 'Autorizado', rechazado: 'Rechazado', suspendido: 'Suspendido', anulado: 'Anulado', vencido: 'Vencido' };
+/* i gesti di gerencia: [verbo del bordo, bottone] */
+var CV_GESTOS = { autoriza: ['convenioAutoriza', 'Autorizar'], rechaza: ['convenioRechaza', 'Rechazar'], modifica: ['convenioModifica', 'Modificar'],
+  reduce: ['convenioModifica', 'Reducir tope'], suspende: ['convenioSospende', 'Suspender'], reactiva: ['convenioRiattiva', 'Reactivar'],
+  anula: ['convenioAnula', 'Anular'], renueva: ['convenioRinnova', 'Renovar'] };
+var CV_HECHO = { propone: 'propuesto', autoriza: 'autorizado', rechaza: 'rechazado', modifica: 'modificado', sospende: 'suspendido', riattiva: 'reactivado', anula: 'anulado', rinnova: 'renovado' };
+var CV_FRASI = { leva_spenta: 'Los convenios no están activos en este local.', uid_gesto_missing: 'Faltó la clave del gesto: vuelve a intentarlo.',
+  pin_requerido: 'Escribe el PIN de gerencia.', pin_jl_requerido: 'Entra con tu PIN de JL.', pin_jl_invalido: 'Tu PIN no vale ahora: vuelve a entrar.',
+  solo_ale: 'Ese PIN no es de gerencia: esto lo firma solo gerencia. Escribe el PIN de gerencia.',
+  ale_no_configurada: 'El PIN de gerencia todavía no está configurado en el sistema: por ahora nadie puede firmar esto aquí. Avisa a administración.',
+  convenio_id_invalido: 'Falta el convenio o no es válido.', tipo_invalido: 'Elige si es convenio de consumo o canje.',
+  nombre_invalido: 'La contraparte debe tener entre 2 y 80 letras, sin correos y con 4 números como máximo.', contraparte_ref_invalida: 'La contraparte no es válida.',
+  a_cambio_de_invalido: 'Escribe a cambio de qué (entre 8 y 200 letras en un canje).', tope_mes_missing: 'Falta el tope mensual en pesos.',
+  tope_mes_invalido: 'El tope mensual debe ser un número entero de pesos mayor que 0.', desde_invalido: 'La fecha de inicio no es válida.',
+  hasta_missing: 'Falta la fecha de término: es obligatoria.', hasta_invalido: 'La fecha de término no es válida.',
+  hasta_antes_de_desde: 'La fecha de término no puede ser antes del inicio.', hasta_pasada: 'La fecha de término ya pasó.',
+  hasta_antes_de_la_actual: 'La renovación no puede terminar antes que el convenio actual.', nada_que_modificar: 'No hay cambios: escribe el tope nuevo o la fecha nueva.',
+  convenio_ya_existe: 'Ese convenio ya existe.', convenio_inexistente: 'Ese convenio no existe en este local.', convenio_cerrado: 'Ese convenio está cerrado (anulado o rechazado).',
+  nada_que_autorizar: 'Este convenio ya no está por autorizar.', nada_que_rechazar: 'Este convenio ya no está por autorizar: no se puede rechazar.',
+  no_se_puede_suspender: 'Solo se suspende un convenio autorizado.', no_esta_suspendido: 'Este convenio no está suspendido.',
+  aun_no_autorizado: 'Este convenio todavía no está autorizado por gerencia.', storage_illeggibile: 'No pude leer el convenio.',
+  fila_invalida: 'No se guardó: el registro salió mal formado. Avisa a administración.' };
+function cvOn() { return !DEMO && salLocale('convenio_on') && !!SES.pin; }
+function cvUidVivo(k) { return !!CV.uid[k] && Date.now() - (Number(CV.ts[k]) || 0) < CV_UID_DUBBIO_MS; }
+function cvUidVia(k) { delete CV.uid[k]; delete CV.ts[k]; delete CV.campi[k]; }
+function cvBlocca(k) { return CV.vuelo || cvUidVivo(k); }
+function cvTx(v) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(); }   // come `tx` di convenio.js
+function cvLargo(v) { return Array.from(cvTx(v)).length; }
+function cvPesos(v) { var d = String(v == null ? '' : v).replace(/[^0-9]/g, ''); return d ? Number(d) : 0; }
+function cvDiaOk(s) { s = String(s || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; var d = new Date(s + 'T12:00:00Z'); return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; }
+function cvFecha(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.slice(8, 10) + '-' + s.slice(5, 7) + '-' + s.slice(0, 4) : s; }
+/* il giorno operativo (taglio 06:00, Santiago) finché il bordo non ha detto il suo `dia` */
+function cvHoy() { var d = new Date(Date.now() - 6 * 3600000); try { return d.toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).slice(0, 10); } catch (e) { return d.toISOString().slice(0, 10); } }
+function cvDia() { return CV.dia || cvHoy(); }
+/* pura: i gesti di gerencia che valgono in uno stato (gli stessi di convenioGiudicaGesto; vencido: solo renovar o anular) */
+function cvGestosDe(estado) {
+  if (estado === 'propuesto') return ['autoriza', 'rechaza', 'modifica', 'reduce', 'anula'];
+  if (estado === 'autorizado') return ['modifica', 'reduce', 'suspende', 'renueva', 'anula'];
+  if (estado === 'suspendido') return ['reactiva', 'modifica', 'reduce', 'renueva', 'anula'];
+  if (estado === 'vencido') return ['renueva', 'anula'];
+  return [];
+}
+/* pura: cosa manca alla proposta ('' = niente) */
+function cvMancaNuevo(n, dia) {
+  n = n || {}; var nom = cvTx(n.nom), t = Number(n.tope) || 0;
+  if (n.tipo !== 'consumo' && n.tipo !== 'canje') return CV_FRASI.tipo_invalido;
+  if (cvLargo(nom) < CV_NOM[0] || cvLargo(nom) > CV_NOM[1] || /@/.test(nom) || nom.replace(/[^0-9]/g, '').length > 4) return CV_FRASI.nombre_invalido;
+  if (n.tipo === 'canje' && (cvLargo(n.ac) < CV_AC[0] || cvLargo(n.ac) > CV_AC[1] || /@/.test(cvTx(n.ac)))) return CV_FRASI.a_cambio_de_invalido;
+  if (!t) return CV_FRASI.tope_mes_missing;
+  if (!(t > 0) || t > CV_TOPE_MAX) return CV_FRASI.tope_mes_invalido;
+  if (!cvDiaOk(n.desde)) return CV_FRASI.desde_invalido;
+  if (!n.hasta) return CV_FRASI.hasta_missing;
+  if (!cvDiaOk(n.hasta)) return CV_FRASI.hasta_invalido;
+  if (n.hasta < n.desde) return CV_FRASI.hasta_antes_de_desde;
+  if (dia && n.hasta < dia) return CV_FRASI.hasta_pasada;
+  return '';
+}
+/* pura: cosa manca a un gesto di gerencia ('' = niente). v = la vista del convenio dal bordo */
+function cvMancaGesto(g, v, dia) {
+  var t = Number(g.tope) || 0, h = String(g.hasta || '');
+  if (t && t > CV_TOPE_MAX) return CV_FRASI.tope_mes_invalido;
+  if (h && !cvDiaOk(h)) return CV_FRASI.hasta_invalido;
+  if (g.g === 'reduce') { if (!t) return 'Escribe el tope nuevo.'; if (!(t < (Number(v && v.tope_mes) || 0))) return 'El tope nuevo debe ser más bajo que ' + pesos(v && v.tope_mes) + '.'; }
+  if (g.g === 'modifica') { if (!t && !h) return CV_FRASI.nada_que_modificar; if (h && v && v.desde && h < v.desde) return CV_FRASI.hasta_antes_de_desde; }
+  if (g.g === 'renueva') { if (!h) return 'Escribe la nueva fecha de término.'; if (v && v.hasta && h < v.hasta) return CV_FRASI.hasta_antes_de_la_actual; if (dia && h < dia) return CV_FRASI.hasta_pasada; }
+  return '';
+}
+function cvVista(id) { return (CV.lista || []).filter(function (v) { return v && v.convenio_id === id; })[0] || null; }
+function cvEtiqueta(v) {
+  var e = CV_ESTADO[v.estado] || String(v.estado || '');
+  return (v.estado === 'autorizado' && !v.usable && v.desde) ? e + ' · empieza el ' + cvFecha(v.desde) : e;
+}
+/* pura: il messaggio di un esito che non è un sì; `boton` = il bottone che il ritocco deve toccare (si vede insieme alla frase) */
+function cvFrase(j, boton) {
+  if (!j) return '⏳ No sé si llegó: toca «' + boton + '» de nuevo, no se duplica.';
+  if (/^pin_(jl_)?bloqueado/.test(String(j.error))) return '✋ PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') + '.';
+  if (j.definitivo === false) return '⏳ ' + (CV_FRASI[j.error] || 'No se pudo ahora.') + ' Toca «' + boton + '» de nuevo, no se duplica.';
+  return '✋ ' + (CV_FRASI[j.error] || ('No se pudo (' + String(j.error || 'sin respuesta').slice(0, 40) + ').'));
+}
+function cvChiude(j) { return !!j && j.ok === false && j.definitivo !== false && (j.definitivo === true || j.borde === true); }   // un no certo: il bordo non ha scritto niente, il prossimo tocco è un gesto nuovo
+async function cvLeggi() {
+  if (!cvOn() || CV.leyendo) return;
+  CV.leyendo = true;
+  var c = new AbortController(), to = setTimeout(function () { c.abort(); }, 5000), j = null, st = 0;
+  try {
+    var r = await fetch(CFG.BORDE + '/convenios/' + encodeURIComponent(LOC_PG[CFG.LOCAL] || CFG.LOCAL) + '?todos=1&dispositivo_id=' + encodeURIComponent(jlDisp()),
+      { headers: { 'x-borde-token': CFG.T, 'X-Caja-Pin': SES.pin }, cache: 'no-store', signal: c.signal });
+    st = r.status; j = await r.json().catch(function () { return null; });
+  } catch (e) { j = null; }
+  clearTimeout(to); CV.leyendo = false;
+  if (j && j.ok === true && Array.isArray(j.convenios)) { CV.lista = j.convenios; CV.dia = String(j.dia || ''); CV.mes = String(j.mes || ''); CV.err = ''; CV.faltan = 0; }
+  else { CV.err = (j && j.error) || (st ? 'http_' + st : 'sin_respuesta'); CV.faltan = (j && +j.faltan_s) || 0; }
+  jlPinta();
+}
+function cvErrLectura() {
+  var e = CV.err;
+  if (e === 'ruta_apagada') return 'Los convenios no están activos en este local.';
+  if (e === 'credencial_requerida') return 'Tu PIN no vale ahora para leer los convenios: vuelve a entrar.';
+  if (e === 'lectura_bloqueada') return 'Lectura bloqueada por intentos fallidos' + (CV.faltan ? ' · espera ' + Math.ceil(CV.faltan / 60) + ' min' : '') + '.';
+  if (e === 'token_invalid') return 'Este teléfono no tiene permiso para leer los convenios: avisa a administración.';
+  return 'No pude leer los convenios. Toca «Actualizar».';
+}
+async function cvPost(body) {
+  var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000), j = null;
+  try {
+    var r = await fetch(CFG.BORDE + '/pedido-staff/' + encodeURIComponent(CFG.LOCAL) + '?t=' + encodeURIComponent(CFG.T), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal, cache: 'no-store',
+      body: JSON.stringify(Object.assign({ local: CFG.LOCAL, app: 'jl', cli_ver: JL_VER, nombre: SES.user, dispositivo_id: jlDisp() }, body)) });
+    j = await r.json().catch(function () { return null; });
+  } catch (e) { j = null; }
+  clearTimeout(to); return j;
+}
+function cvCampiNuevo(n) { return { tipo: n.tipo, nom: cvTx(n.nom), ac: n.tipo === 'canje' ? cvTx(n.ac) : '', tope: Number(n.tope) || 0, desde: String(n.desde || ''), hasta: String(n.hasta || '') }; }
+async function cvProponeManda() {
+  var k = 'nuevo'; if (CV.vuelo || !cvOn() || !CV.nuevo) return;
+  if (CV.uid[k] && !cvUidVivo(k)) cvUidVia(k);   // scaduto: uid nuovo (il convenio_id resta, il bordo non fa doppioni)
+  var c = CV.campi[k] || cvCampiNuevo(CV.nuevo);
+  if (!CV.uid[k]) { var f = cvMancaNuevo(c, cvDia()); if (f) { CV.msg = '✋ ' + f; jlPinta(true); return; } CV.uid[k] = cjUid('CVG'); CV.ts[k] = Date.now(); CV.campi[k] = c; }
+  if (!CV.idNuevo) CV.idNuevo = cjUid('CV');
+  var b = { action: 'convenioPropone', uid_gesto: CV.uid[k], pin_jl: SES.pin, convenio_id: CV.idNuevo, tipo: c.tipo, nombre: c.nom, tope_mes: c.tope, desde: c.desde, hasta: c.hasta };
+  if (c.tipo === 'canje') b.a_cambio_de = c.ac;
+  CV.vuelo = true; CV.msg = ''; jlPinta(true);
+  var j = await cvPost(b); CV.vuelo = false;
+  if ((j && j.ok === true) || (j && j.error === 'convenio_ya_existe')) {   // ya_existe: lo stesso convenio_id era già arrivato con un uid scaduto
+    cvUidVia(k); CV.idNuevo = ''; CV.nuevo = null;
+    CV.msg = j.ok === true ? '✓ Convenio propuesto: ' + String(j.nombre || c.nom) + ' · ' + pesos(j.tope_mes || c.tope) + ' al mes, hasta el ' + cvFecha(j.hasta || c.hasta) + '. Queda «Por autorizar»: no se usa en la mesa hasta que gerencia lo autorice.'
+      : '✓ Ese convenio ya quedó propuesto: míralo en la lista.';
+    cvLeggi();
+  } else {
+    if (cvChiude(j)) cvUidVia(k);
+    CV.msg = cvFrase(j, 'Proponer');
+  }
+  jlPinta(true);
+}
+async function cvGestoManda() {
+  var G = CV.ges; if (CV.vuelo || !cvOn() || !G) return;
+  var k = G.id + '|' + G.g, v = cvVista(G.id), el = document.getElementById('cvPin'), pin = el ? String(el.value || '').trim() : '';
+  if (el) el.value = '';   // 🔒 il PIN di gerencia non resta nel campo, qualunque sia l'esito
+  if (!pin) { CV.msg = '✋ Escribe el PIN de gerencia.'; jlPinta(true); return; }
+  if (CV.uid[k] && !cvUidVivo(k)) cvUidVia(k);
+  var c = CV.campi[k] || { g: G.g, tope: Number(G.tope) || 0, hasta: String(G.hasta || '') };
+  if (!CV.uid[k]) { var f = cvMancaGesto(c, v, cvDia()); if (f) { pin = ''; CV.msg = '✋ ' + f; jlPinta(true); return; } CV.uid[k] = cjUid('CVG'); CV.ts[k] = Date.now(); CV.campi[k] = c; }
+  var b = { action: CV_GESTOS[c.g][0], uid_gesto: CV.uid[k], pin: pin, convenio_id: G.id };
+  if ((c.g === 'modifica' || c.g === 'reduce' || c.g === 'renueva') && c.tope) b.tope_mes = c.tope;
+  if ((c.g === 'modifica' || c.g === 'renueva') && c.hasta) b.hasta = c.hasta;
+  pin = '';
+  CV.vuelo = true; CV.msg = ''; jlPinta(true);
+  var j = await cvPost(b); b = null; CV.vuelo = false;
+  if (j && j.ok === true) {
+    cvUidVia(k); CV.ges = null;
+    CV.msg = '✓ ' + String(j.nombre || (v && v.nombre) || 'Convenio') + ': ' + (CV_HECHO[j.evento] || 'listo') + (j.estado === 'vencido' ? ' (vencido)' : '') +
+      (+j.tope_mes > 0 ? ' · tope ' + pesos(j.tope_mes) + ' al mes' : '') + (j.hasta ? ' · hasta el ' + cvFecha(j.hasta) : '') + '.';
+    cvLeggi();
+  } else {
+    if (cvChiude(j)) cvUidVia(k);
+    CV.msg = cvFrase(j, CV_GESTOS[c.g][1]);
+  }
+  jlPinta(true);
+}
+/* mentre si scrive: i campi vivono in CV, niente ridisegno sotto le dita (il PIN di gerencia NO: resta solo nel campo fino al tocco) */
+function cvScrive(t) {
+  var id = t.id, val = String(t.value == null ? '' : t.value);
+  if (CV.nuevo && !cvBlocca('nuevo')) {
+    if (id === 'cvNom') CV.nuevo.nom = val; else if (id === 'cvAc') CV.nuevo.ac = val; else if (id === 'cvDesde') CV.nuevo.desde = val; else if (id === 'cvHasta') CV.nuevo.hasta = val;
+    else if (id === 'cvTope') { CV.nuevo.tope = cvPesos(val); var s = document.getElementById('cvTopeV'); if (s) s.textContent = CV.nuevo.tope ? pesos(CV.nuevo.tope) + ' al mes' : ''; }
+  }
+  if (CV.ges && !cvBlocca(CV.ges.id + '|' + CV.ges.g)) {
+    if (id === 'cvGHasta') CV.ges.hasta = val;
+    else if (id === 'cvGTope') { CV.ges.tope = cvPesos(val); var s2 = document.getElementById('cvGTopeV'); if (s2) s2.textContent = CV.ges.tope ? pesos(CV.ges.tope) + ' al mes' : ''; }
+  }
+}
+function cvAzione(a, el) {
+  if (!cvOn()) return;
+  var k = el && el.getAttribute ? el.getAttribute('data-k') : null, w = el && el.getAttribute ? el.getAttribute('data-v') : null;
+  if (a === 'cvT') { CV.aperta = !CV.aperta; if (!CV.aperta) { CV.nuevo = null; CV.ges = null; CV.msg = ''; } else cvLeggi(); jlPinta(true); }
+  else if (a === 'cvLee') { cvLeggi(); jlPinta(true); }
+  else if (a === 'cvNuevo') { if (CV.vuelo) return; var c = cvUidVivo('nuevo') ? CV.campi.nuevo : null; CV.ges = null; CV.msg = '';
+    CV.nuevo = c ? { tipo: c.tipo, nom: c.nom, ac: c.ac, tope: c.tope, desde: c.desde, hasta: c.hasta } : { tipo: 'consumo', nom: '', ac: '', tope: 0, desde: cvDia(), hasta: '' }; jlPinta(true); }
+  else if (a === 'cvTipo') { if (CV.nuevo && !cvBlocca('nuevo') && (k === 'consumo' || k === 'canje')) { CV.nuevo.tipo = k; jlPinta(true); } }
+  else if (a === 'cvPropone') { cvProponeManda(); }
+  else if (a === 'cvGesto') { if (CV.vuelo || !CV_GESTOS[w] || !cvVista(k)) return; var kk = k + '|' + w, c2 = cvUidVivo(kk) ? CV.campi[kk] : null;
+    CV.nuevo = null; CV.msg = ''; CV.ges = { id: k, g: w, tope: c2 ? c2.tope : 0, hasta: c2 ? c2.hasta : '' }; jlPinta(true); }
+  else if (a === 'cvSi') { cvGestoManda(); }
+  else if (a === 'cvNo') { if (CV.vuelo) return; CV.nuevo = null; CV.ges = null; CV.msg = ''; jlPinta(true); }
+}
+function cvMsgHtml() { return CV.msg ? '<p style="color:' + (CV.msg.indexOf('✓') === 0 ? 'var(--ok)' : CV.msg.indexOf('⏳') === 0 ? 'var(--oro)' : 'var(--urge)') + ';font-weight:700;margin-top:6px">' + esc(CV.msg) + '</p>' : ''; }
+function cvNuevoHtml() {
+  var n = CV.nuevo, bl = cvBlocca('nuevo'), d = bl ? ' disabled' : '';
+  return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">Proponer un convenio</p>' +
+    '<p style="font-size:12px;color:var(--ink2)">Tú lo propones; gerencia lo autoriza con su PIN. Hasta entonces no se usa en la mesa.</p>' +
+    '<div class="fila2">' + [['consumo', 'Consumo'], ['canje', 'Canje']].map(function (o) { return '<button class="azione' + (n.tipo === o[0] ? ' oro sel' : '') + '" data-a="cvTipo" data-k="' + o[0] + '"' + d + '>' + o[1] + '</button>'; }).join('') + '</div>' +
+    '<p style="margin-top:6px;color:var(--ink);font-weight:700">¿Con quién?</p><input id="cvNom" class="cpIn" maxlength="' + CV_NOM[1] + '" autocomplete="off" placeholder="Ej.: la productora del viernes" value="' + esc(n.nom) + '"' + d + '>' +
+    (n.tipo === 'canje' ? '<p style="margin-top:6px;color:var(--ink);font-weight:700">¿A cambio de qué?</p><textarea id="cvAc" class="cpIn" rows="2" maxlength="' + CV_AC[1] + '" placeholder="Ej.: dos sets de DJ al mes"' + d + '>' + esc(n.ac) + '</textarea>' : '') +
+    '<p style="margin-top:6px;color:var(--ink);font-weight:700">Tope al mes, en pesos</p><input id="cvTope" class="cpIn" inputmode="numeric" autocomplete="off" placeholder="Ej.: 150000" value="' + (n.tope ? String(n.tope) : '') + '"' + d + '>' +
+    '<p id="cvTopeV" style="font-size:12px;color:var(--ink2)">' + (n.tope ? pesos(n.tope) + ' al mes' : '') + '</p>' +
+    '<div class="fila2"><span><p style="color:var(--ink);font-weight:700">Desde</p><input id="cvDesde" class="cpIn" type="date" value="' + esc(n.desde) + '"' + d + '></span>' +
+    '<span><p style="color:var(--ink);font-weight:700">Hasta</p><input id="cvHasta" class="cpIn" type="date" value="' + esc(n.hasta) + '"' + d + '></span></div>' +
+    (bl && !CV.vuelo ? '<p style="font-size:12px;color:var(--ink2)">Es la misma propuesta de antes: no cambia hasta saber si llegó.</p>' : '') + cvMsgHtml() +
+    '<div class="fila2"><button class="azione" data-a="cvNo"' + (CV.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione oro" data-a="cvPropone"' + (CV.vuelo ? ' disabled' : '') + '>' + (CV.vuelo ? '…' : 'Proponer') + '</button></div>' +
+    '<p style="font-size:11px;color:var(--ink3)">Queda firmado a tu nombre. Sobre el tope, la mesa paga la diferencia.</p></div>';
+}
+function cvGestoHtml(v) {
+  var G = CV.ges, k = G.id + '|' + G.g, bl = cvBlocca(k), d = bl ? ' disabled' : '', lbl = CV_GESTOS[G.g][1];
+  var expl = { autoriza: 'Desde ahora se puede usar en la mesa: hasta ' + pesos(v.tope_mes) + ' al mes, hasta el ' + cvFecha(v.hasta) + '.', rechaza: 'Queda rechazado: no se usa en la mesa.',
+    modifica: 'Escribe el tope nuevo, la fecha de término nueva, o los dos. El tope nuevo vale desde este mes.', reduce: 'Hoy el tope es ' + pesos(v.tope_mes) + ' al mes. Escribe el tope nuevo, más bajo: vale desde este mes.',
+    suspende: 'No se usa en la mesa hasta que gerencia lo reactive.', reactiva: 'Vuelve a usarse en la mesa.', anula: 'Queda anulado para siempre: no se puede reactivar.',
+    renueva: 'Hoy termina el ' + cvFecha(v.hasta) + '. Escribe la fecha de término nueva y, si quieres, un tope nuevo.' }[G.g];
+  var conTope = G.g === 'modifica' || G.g === 'reduce' || G.g === 'renueva', conHasta = G.g === 'modifica' || G.g === 'renueva';
+  return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">' + esc(lbl) + ' · ' + esc(v.nombre) + '</p><p>' + esc(expl) + '</p>' +
+    (conTope ? '<p style="margin-top:6px;color:var(--ink);font-weight:700">Tope nuevo al mes, en pesos' + (G.g === 'reduce' ? '' : ' (opcional)') + '</p><input id="cvGTope" class="cpIn" inputmode="numeric" autocomplete="off" value="' + (G.tope ? String(G.tope) : '') + '"' + d + '><p id="cvGTopeV" style="font-size:12px;color:var(--ink2)">' + (G.tope ? pesos(G.tope) + ' al mes' : '') + '</p>' : '') +
+    (conHasta ? '<p style="margin-top:6px;color:var(--ink);font-weight:700">Hasta' + (G.g === 'modifica' ? ' (opcional)' : '') + '</p><input id="cvGHasta" class="cpIn" type="date" value="' + esc(G.hasta) + '"' + d + '>' : '') +
+    '<p style="margin-top:6px;color:var(--ink);font-weight:700">PIN de gerencia</p><input id="cvPin" class="cpIn" type="password" inputmode="numeric" autocomplete="off"' + (CV.vuelo ? ' disabled' : '') + '>' +
+    (bl && !CV.vuelo ? '<p style="font-size:12px;color:var(--ink2)">Es el mismo gesto de antes: no cambia hasta saber si llegó.</p>' : '') + cvMsgHtml() +
+    '<div class="fila2"><button class="azione" data-a="cvNo"' + (CV.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione rojo" data-a="cvSi"' + (CV.vuelo ? ' disabled' : '') + '>' + (CV.vuelo ? '…' : esc(lbl)) + '</button></div>' +
+    '<p style="font-size:11px;color:var(--ink3)">Lo firma gerencia con su PIN. El JL no puede autorizar.</p></div>';
+}
+function cvRigaHtml(v) {
+  var h = '<div class="riga"><span><b>' + esc(v.nombre) + '</b><small>' + (v.tipo === 'canje' ? 'Canje' + (v.a_cambio_de ? ' · a cambio de ' + esc(v.a_cambio_de) : '') : 'Consumo') + ' · hasta el ' + esc(cvFecha(v.hasta)) + '</small>' +
+    '<small>Tope ' + pesos(v.tope_mes) + ' al mes' + (v.estado === 'propuesto' ? ' · no se usa en la mesa hasta que gerencia lo autorice' : ' · le quedan ' + pesos(v.residuo_mes) + ' este mes') + '</small></span>' +
+    '<span class="st"' + (v.estado === 'propuesto' ? ' style="color:var(--oro);font-weight:800"' : '') + '>' + esc(cvEtiqueta(v)) + '</span></div>';
+  var gs = cvGestosDe(v.estado);
+  if (gs.length && !(CV.ges && CV.ges.id === v.convenio_id)) h += '<div class="fila2" style="flex-wrap:wrap">' + gs.map(function (g) { return '<button class="azione" data-a="cvGesto" data-k="' + esc(v.convenio_id) + '" data-v="' + g + '"' + (CV.vuelo ? ' disabled' : '') + '>' + CV_GESTOS[g][1] + '</button>'; }).join('') + '</div>';
+  if (CV.ges && CV.ges.id === v.convenio_id) h += cvGestoHtml(v);
+  return h;
+}
+function cvCard() {
+  if (!cvOn()) return '';
+  var h = '<div class="vetro" id="cvBox">' + locTitolo('cvT', CV.aperta, '🤝 Convenios');
+  if (!CV.aperta) return h + '<p style="color:var(--ink2);margin:0">Convenios de consumo y canjes: los propone el JL y los autoriza gerencia · toca para verlos</p></div>';
+  var libre = !CV.nuevo && !CV.ges;
+  if (libre) h += cvMsgHtml();
+  if (CV.leyendo) h += '<p style="font-size:12px;color:var(--ink2)">Leyendo los convenios…</p>';
+  else if (CV.err) h += '<p style="color:var(--urge);font-weight:700">' + esc(cvErrLectura()) + '</p>' + (CV.lista ? '<p style="font-size:11px;color:var(--ink3)">Es lo último que leí.</p>' : '');
+  h += '<div class="fila2"><button class="azione" data-a="cvLee"' + (CV.leyendo ? ' disabled' : '') + '>Actualizar</button>' + (CV.nuevo ? '' : '<button class="azione oro" data-a="cvNuevo"' + (CV.vuelo ? ' disabled' : '') + '>Proponer un convenio</button>') + '</div>';
+  if (CV.nuevo) h += cvNuevoHtml();
+  if (CV.lista) h += CV.lista.length ? CV.lista.map(cvRigaHtml).join('') : '<p style="color:var(--ink2)">Todavía no hay convenios en este local.</p>';
+  return h + '</div>';
+}
 /* v43 della demo: Local = Turno + 86. L'86, il gesto più frequente in servizio, in fondo vicino al pollice. */
-function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + cardElim() + card86() + cardLista() + cardGuiaBorra(); }   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
+function local() { tuGiro(); if (LV.ed && LV.ed.modo === 'puerta' && puOn()) return cardPuerta(); return (LV.pl || LV.arm) ? turnoCard() : cardSinPlazas() + turnoCard() + cardPuerta() + cardElim() + card86() + cardLista() + cardGuiaBorra() + cvCard(); }   // [v0.6.109 · #125 P4] + i Convenios, solo a leva convenio_on (spenta: '')   // [v0.6.27 · P3] la porta fra il turno e l'86   // v45: con una plaza aperta (o armando) si vede solo lei
 /* ═══ [v0.3.0 · FASE 2 · LA CAJA MINIMA — solo vetro, ordine di Alberto mer 18 «fai programmare app JL appena possibile»] ═══
    Gli STESSI verbi e gli STESSI payload che `app_jl.html` v1.44.x manda oggi (`cajaPost1`, r.663-954), nessuna rotta nuova:
    `POST /caja/<local>?t=` text/plain · `estado` · `ritiro` CONTATO (`monto`, `esperado_ora`, `uid_gesto`, e `confirmo_sobre_esperado:1` dopo il «Sí»)
@@ -4260,6 +4524,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'cxNo') { cxNo(); }
   else if (a === 'cxSi') { cxManda(el.getAttribute('data-k')); }
   else if (a === 'ptAbre' || a === 'ptNo' || a === 'ptSi') { ptAzione(a, el.getAttribute('data-k')); }   // [v0.6.106 · #125 P8] «Revisado en MP · liberar»
+  else if (/^cv[A-Z]/.test(a)) { cvAzione(a, el); }   // [v0.6.109 · #125 P4] i Convenios (a leva spenta cvAzione torna subito)
   else if (a === 'spAbre') { CX.m = ''; SP.m = el.getAttribute('data-k'); SP.mot = SP.mm[SP.m] || ''; SP.msg = ''; jlPinta(true); jlSpResto(SP.m); }   // [v0.6.44] il resto   // [v0.6.40] J1
   else if (a === 'spMot') { if (!SP.vuelo && !SP.uid[SP.m]) { SP.mot = el.getAttribute('data-k'); SP.msg = ''; jlPinta(true); } }
   else if (a === 'spNo') { if (!SP.vuelo) { SP.m = ''; SP.mot = ''; SP.msg = ''; jlPinta(true); } }
@@ -4282,6 +4547,7 @@ document.getElementById('body').addEventListener('input', function (ev) {
   var t = ev.target; if (!t) return;
   if (t.id === 'q86') { Q86 = t.value; var l = document.getElementById('l86'); if (l) l.innerHTML = hits86Html(); return; }   // [v0.5.1] la ricerca dell'86 non ridisegna sotto le dita
   if (t.id === 'cxCq' || t.id === 'cxAc') { cxScrive(t.id, t.value); return; }   // [v0.6.103 · #125 CANJE] i due campi vivono in CX, non nel DOM
+  if (/^cv[A-Z]/.test(String(t.id || '')) && t.id !== 'cvPin') { cvScrive(t); return; }   // [v0.6.109 · #125 P4] i campi del convenio vivono in CV; il PIN di gerencia no
   if (t.id === 'lsTel') { if (LS.tel !== t.value) { LS.tel = t.value; LS.uid = lsUid(); } return; }   // [27-nov · 🖐] un celular nuovo è un gesto nuovo
   if (t.id === 'lsPre') { if (LS.pre !== t.value) { LS.pre = t.value; LS.uid = lsUid(); } return; }
   if (t.id === 'cjMonto' || t.id === 'cjSob') { var d = String(t.value || '').replace(/[^0-9]/g, ''); t.value = d ? Number(d).toLocaleString('es-CL') : ''; }
