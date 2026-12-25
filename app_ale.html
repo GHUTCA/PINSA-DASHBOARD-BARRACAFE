@@ -1668,7 +1668,9 @@ function leeCarta(){
 }
 function leeVc(){
   if (!SESION || EST.paso !== 'res') return;
-  if (esDiaPer(EST.per) && !diaLeida()) return;   // v0.1.14 · sin la leva encendida en una /salud de ahora no sale ninguna lectura dia:
+  /* v0.1.14 · sin la leva encendida en una /salud de ahora no sale ninguna lectura dia:. Si la /salud es vieja (la app quedó abierta más de
+     SALUD_MS), se pide una nueva (banco del 25-12 B23b, pág. 123): al responder, leeSalud vuelve aquí; apagada o con error, vcFalla lo dice. */
+  if (esDiaPer(EST.per) && !diaLeida()) { leeSalud(); return; }
   estCats().forEach(function(cat){   // v0.1.14 · una lectura por categoría, en paralelo (leer() no espera a la anterior)
     var k = estClaveDe(cat); desdeGuardado(k);
     if (VUELO[k] || (S[k] && !S[k].cache && Date.now() - (S[k].t || 0) < EST_MS)) return;
@@ -1776,7 +1778,7 @@ function vcFalla(k){
   var o = S[k], r = o && o.res, v = r && r.valor;
   if (esDiaPer(EST.per) && !diaOn()) return EST_APAGADA;   // v0.1.14 · la leva de Otro día se apagó con un día elegido: no se lee ni se pinta
   /* el limite declarado del mes (pagina 123, vertice 11:09: hasta el fósil, lun 28 a más tardar): se dice qué pasa, con el código al lado; ningún tampón */
-  if (!r) return VUELO[k] ? 'calculando…' : estMesLento(k) ? 'El mes todavía tarda demasiado en calcularse: lo estamos arreglando. Día y Semana sí responden. (' + codTxt(FALLO[k]) + ')' : FALLO[k] ? porque(k).l : 'calculando…';
+  if (!r) return VUELO[k] ? 'calculando…' : estMesLento(k) ? 'El mes todavía tarda demasiado en calcularse: lo estamos arreglando. Día y Semana sí responden. (' + codTxt(FALLO[k]) + ')' : FALLO[k] ? porque(k).l : estSinLectura();
   if (r.estado === 'no_esta') return 'No hay pedidos de esos días en el sistema' + (r.falta ? ': ' + String(r.falta) : '') + '.';
   /* Otro día con la LUZ de antes (ale_luz sin el período dia:AAAA-MM-GG): lo dice tal cual, con la frase de LUZ al lado, y no se rompe */
   /* sólo con la leva encendida y una ale_luz sin C3 (leva encendida antes de tiempo): se dice tal cual, con la frase de LUZ */
@@ -1784,6 +1786,15 @@ function vcFalla(k){
   if (r.estado === 'no_entiendo' || !v) return r.motivo ? String(r.motivo) : 'LUZ no entendió esta elección.';
   if (!v.total || num(v.total.total) == null) return mensajeError('forma');
   return null;
+}
+/* v0.1.14 · banco del 25-12 B23b (pág. 123): nunca «calculando…» sin una lectura en vuelo. Para un día: esperando la /salud nueva, o su
+   error tal cual; para lo demás (o si nada está en vuelo): el motivo, y cómo seguir. */
+function estSinLectura(){
+  if (esDiaPer(EST.per)) {
+    if (VUELO.salud) return 'calculando…';
+    if (FALLO.salud && FALLO.salud.code) { var mS = mensajeError(FALLO.salud.code); return 'No pude confirmar si Otro día está encendido: ' + mS + (mS.indexOf(FALLO.salud.code) >= 0 ? '' : ' (' + codTxt(FALLO.salud) + ')'); }   // el código una vez sola
+  }
+  return 'No hay ninguna lectura en curso para esta elección. Toca ‹ Volver y elígela de nuevo.';
 }
 function vcSinPrev(r, prev){ return /total_prev no sirve/.test(r && r.motivo ? String(r.motivo) : '') || prev == null; }
 function heroEst(T, v, r){
@@ -1943,8 +1954,9 @@ function leeSalud(){
     var fl = j.flags && typeof j.flags === 'object' ? j.flags : {}, lv = fl.presupuesto_ale_on != null ? fl.presupuesto_ale_on : j.presupuesto_ale_on;   // en flags (como las demás) o arriba
     var ld = fl.estadistica_dia_on != null ? fl.estadistica_dia_on : j.estadistica_dia_on;   // v0.1.14 · la leva de «Otro día», igual que la de Presupuesto
     var res = { presupuesto_ale_on: String(lv == null ? '' : lv), estadistica_dia_on: String(ld == null ? '' : ld), version: String(j.version || '') };
-    S.salud = { res: res, t: Date.now(), red: '' }; FALLO.salud = null; guarda('salud', res); pintaEP();
-    if (ABIERTA === 'est' && esDiaPer(EST.per)) leeVc();   // v0.1.14 · el día elegido se pide sólo ahora, con la leva recién leída
+    S.salud = { res: res, t: Date.now(), red: '' }; FALLO.salud = null; guarda('salud', res);
+    if (ABIERTA === 'est' && esDiaPer(EST.per)) leeVc();   // v0.1.14 · el día elegido se pide sólo ahora, con la leva recién leída; ANTES de pintar, así la vista ve la lectura en vuelo
+    pintaEP();
   }).catch(function(e){ clearTimeout(tm); VUELO.salud = false; FALLO.salud = { code: (e && e.code) || (e && e.name === 'AbortError' ? 'tardó_demasiado' : 'sin_red'), t: Date.now() }; pintaEP(); });
 }
 /* EL LECTOR DEL PRESUPUESTO: una sola función dice de dónde se lee y qué forma vale (contrato del vertice 23-dic 16:1x: id exacto
