@@ -566,7 +566,7 @@
   <div class="top">
     <div class="top-row">
       <button class="btn-atras" id="btnAtras" title="Volver a ATALAYA (sin cerrar sesión)"><span class="fl">‹</span>ATALAYA</button>
-      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v110 · Riesco sin Cocina Central · 19nov</span></div>
+      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v111 · guía BC→cocina (apagada) · 25dic</span></div>
       <span class="ctxchip" id="ctxChip" title="Contexto">—</span>
       <span class="ubic" id="ubic">BLocal · ⛑lista+UTM</span>
       <button id="btnRecibos" title="Mis registros de hoy" style="margin-left:auto;background:none;border:1px solid var(--line);border-radius:10px;padding:4px 8px;min-width:64px;min-height:44px;font-size:19px;cursor:pointer;line-height:1.1;touch-action:manipulation;transition:transform .1s">🧾<small style="display:block;font-size:10px;font-weight:700;margin-top:2px">Mis registros</small></button>
@@ -579,6 +579,8 @@
     <button class="invbtn" id="invBtn" title="Ver inventario">🔍 Ver inventario</button>
     <button class="invbtn" id="repoBtn" title="Reposición sugerida">📦 Reposición</button>
     <button class="invbtn" id="movBtn" title="Movimientos por fecha y producto">🔎 Movimientos</button>
+    <!-- v111 · #35 P3a: la guía de Bodega Central. Nace ESCONDIDO: aparece sólo si el bordo dice que la guía está encendida aquí -->
+    <button class="invbtn" id="guiaBtn" title="Guías de Bodega Central" style="display:none">📦 Guía</button>
     <span class="syncbadge" id="syncBadge" style="display:none"></span>
     <span class="syncbadge wait" id="pendBadge" style="display:none;cursor:pointer"></span>
   </div>
@@ -5273,6 +5275,446 @@ $('btnHand').onclick=function(){
   portes.style.flexDirection = left?'row':'row-reverse';
   $('btnHand').textContent = left?'cambiar a zurdo ↔':'cambiar a diestro ↔';
 };
+
+// ============================================================================
+// v111 · 25-dic · PROGRAMMATRICE #35 P3a · LA GUÍA BC → COCINA (nasce APAGADA)
+// Pagina: 9_ORGANIZZAZIONE_ATALAYA/PROGRAMMI/035_… § «P2a · il disegno del guía» e «P2a bordo» (le porte).
+//  · BC manda: in bcHome un secondo bottone «🚚 Enviar guía a cocina» → POST /inventario/bc {action:'guiaEnviar'}.
+//  · Il locale riceve: «📦 Te llegó la guía G-…» nella fila dei bottoni → POST /inventario/<loc> {action:'guiaRecibir'}.
+// 🔑 LA LEVA NON VIVE QUI: è `GUIA_INV_ON` del bordo. Il vetro chiede `GET /inventario/<loc>/guias` e si accende SOLO se
+//    il bordo risponde {ok:true, guias:[…]}. `ruta_apagada`, un bordo senza la rotta, un 502 (INCOLLA non applicato),
+//    la rete morta: NIENTE in UI, il Registro è quello di ieri. Lo stato si tiene in MEMORIA (mai localStorage: una leva
+//    copiata nel telefono è una seconda leva che nessuno gira).
+// 💸 IL COSTO a leva spenta: una GET (+ il suo preflight CORS) all'apertura e una ogni 15' per tablet (e al tornare in
+//    primo piano solo se sono passati 15'). Nessuna altra chiamata. Accesa: ogni 3'.
+// 🔑 LA CHIAVE LA CONIA IL VETRO, il lato che ripete: `id_entrega` (G-<ddmmyy>-<devid>-<rand4>) e `uid_gesto` nascono
+//    UNA volta al tocco di Enviar/Recibir e viaggiano col gesto nella coda: ogni ritentativo porta gli stessi, e le
+//    funzioni Postgres rispondono «gia_presente» invece di scrivere due volte.
+// 📮 LA CODA è propria (`pinsita_cola_guias`), dichiarata: la coda dei lotes (`pinsita_cola_lotes`) passa da callGAS e
+//    considera «ok» solo l'eco del `loteId`; il guía va al bordo e la sua eco è l'`id_entrega`. Stessa regola: 502, rete,
+//    401/token, `ruta_apagada` = resta e ritenta (ogni 20", online, primo piano); 400 definitivo = si dice e si toglie
+//    (un guía rifiutato torna nella bozza di BC, senza id: una correzione è un guía nuovo). ⚠️ Il badge `syncBadge` non
+//    conta questa coda: il suo stato si vede sul bottone del guía (chef) e sotto il bottone di BC.
+// Nessuna schermata aspetta la rete: il tocco chiude l'overlay e mette «enviando…» subito; la rete va dopo.
+// ============================================================================
+var GUIA = {
+  COLA_KEY: 'pinsita_cola_guias',
+  BORR_KEY: 'pinsita_guia_borrador_bc',
+  POLL_ON_MS: 3*60*1000,
+  POLL_OFF_MS: 15*60*1000,
+  estado: 'ignota',      // 'ignota' | 'apagada' | 'accesa' — l'ultima cosa che il BORDO ha detto (solo memoria)
+  lista: [],             // i guía del locale (enviada + por_aclarar recenti), come li dà inv_guia_pendientes
+  hechas: {},            // id_entrega ricevuti da questo tablet: nascosti finché una GET fresca non li toglie
+  ultimaLectura: 0,
+  aviso: null,           // {txt, hasta} l'ultimo esito da far vedere (ok)
+  _leyendo: false, _flushing: false, _tid: null,
+};
+// I locali che ricevono il guía e le loro sezioni. Aggiungere un locale = una riga qui (come CONTEXTOS).
+// Il bordo e Postgres decidono comunque: la leva vuole il codice del locale, e la funzione vuole una sección vera.
+var GUIA_DESTINOS = { bks: ['Cocina','Barra'] };
+var GUIA_MOTIVOS = [['no_llego','No llegó'],['llego_de_mas','Llegó de más'],['etiqueta_equivocada','Etiqueta equivocada'],['mal_estado','Mal estado']];
+
+function _guiaColaLeer(){ try{ var c=JSON.parse(localStorage.getItem(GUIA.COLA_KEY)||'[]'); return Array.isArray(c)?c:[]; }catch(e){ return []; } }
+function _guiaColaGuardar(c){ try{ localStorage.setItem(GUIA.COLA_KEY, JSON.stringify(c)); }catch(e){} }
+function _guiaEnCola(tipo, id){ return _guiaColaLeer().some(function(x){ return x.tipo===tipo && x.id===id; }); }
+function _guiaDevId(){
+  var tel=''; try{ tel=localStorage.getItem('pinsita_devid')||''; }catch(e){}
+  if(!tel){ tel='dev'+Math.random().toString(36).slice(2,7); try{ localStorage.setItem('pinsita_devid',tel); }catch(e){} }
+  return String(tel).replace(/[^A-Za-z0-9]/g,'').slice(0,24) || 'dev';
+}
+function _guiaRand4(){ var s=''; while(s.length<4) s+=Math.random().toString(36).slice(2); return s.slice(0,4); }
+function _guiaNuevoId(){
+  var d=new Date(), p=function(n){ return (n<10?'0':'')+n; };
+  return 'G-'+p(d.getDate())+p(d.getMonth()+1)+String(d.getFullYear()).slice(2)+'-'+_guiaDevId()+'-'+_guiaRand4();
+}
+function _guiaNuevoUid(pref){ return pref+'-'+_guiaDevId()+'-'+Date.now()+'-'+_guiaRand4(); }
+function _guiaUnidadTxt(sku, u){
+  if(u==='UTM') return skuUTM(sku)||'gr';
+  if(u==='UO') return skuUO(sku)||'UO';
+  return String(u||'');
+}
+function _guiaHora(ts){
+  try{ var d=new Date(ts); if(isNaN(d.getTime())) return '';
+    var p=function(n){ return (n<10?'0':'')+n; };
+    return p(d.getDate())+'-'+p(d.getMonth()+1)+' '+p(d.getHours())+':'+p(d.getMinutes()); }catch(e){ return ''; }
+}
+function _guiaActivo(){ return !!OPERADOR && !(typeof SOLO_MAPA!=='undefined' && SOLO_MAPA); }
+
+/* la lettura: {ok:true, guias:[…]} = accesa · {error:'ruta_apagada'} = apagada · qualunque altra cosa = non si cambia niente */
+async function _guiaGet(code){
+  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  var tid=ctl?setTimeout(function(){ try{ctl.abort();}catch(e){} }, 6000):null;
+  try{
+    var r=await fetch(BORDE_REG.URL+'/inventario/'+encodeURIComponent(code)+'/guias?dias=7',
+                      { headers:{ 'X-Borde-Token': BORDE_REG.T }, cache:'no-store', signal: ctl?ctl.signal:undefined });
+    var j=null; try{ j=await r.json(); }catch(e){}
+    return j;
+  }catch(e){ return null; } finally { if(tid) clearTimeout(tid); }
+}
+function _guiaProgramar(){
+  if(GUIA._tid) clearTimeout(GUIA._tid);
+  GUIA._tid=setTimeout(guiaRefrescar, GUIA.estado==='accesa' ? GUIA.POLL_ON_MS : GUIA.POLL_OFF_MS);
+}
+async function guiaRefrescar(){
+  if(!_guiaActivo() || GUIA._leyendo) return;
+  GUIA._leyendo=true;
+  try{
+    if(!navigator.onLine) return;
+    GUIA.ultimaLectura=Date.now();
+    var j=await _guiaGet(ES_BC ? 'bc' : CTX_CODE);
+    if(j && j.ok===true && Array.isArray(j.guias)){
+      GUIA.estado='accesa';
+      GUIA.lista=ES_BC ? [] : j.guias.filter(function(g){ return g && g.id_entrega && Array.isArray(g.lineas); });
+      // una GET fresca che non dice più «enviada» chiude il nascondiglio locale
+      Object.keys(GUIA.hechas).forEach(function(id){
+        if(!GUIA.lista.some(function(g){ return g.id_entrega===id && g.estado==='enviada'; })) delete GUIA.hechas[id];
+      });
+    } else if(j && j.error==='ruta_apagada'){
+      GUIA.estado='apagada'; GUIA.lista=[];
+    }
+    pintarGuiaBtn(); pintarBcGuia();
+  } finally { GUIA._leyendo=false; _guiaProgramar(); }
+}
+
+// ── il locale che riceve ─────────────────────────────────────────────────────
+function _guiaPorRecibir(){
+  return GUIA.lista.filter(function(g){ return g.estado==='enviada' && !GUIA.hechas[g.id_entrega] && !_guiaEnCola('recibir', g.id_entrega); });
+}
+function pintarGuiaBtn(){
+  var b=document.getElementById('guiaBtn'); if(!b) return;
+  if(ES_BC || !_guiaActivo()){ b.style.display='none'; return; }
+  var pend=_guiaColaLeer().filter(function(x){ return x.tipo==='recibir' && x.code===CTX_CODE; });
+  var aviso=(GUIA.aviso && Date.now()<GUIA.aviso.hasta) ? GUIA.aviso.txt : '';
+  var acc=(GUIA.estado==='accesa');
+  var pr=acc ? _guiaPorRecibir() : [];
+  var hayLista=acc && GUIA.lista.length>0;
+  if(!pr.length && !hayLista && !pend.length && !aviso){ b.style.display='none'; return; }
+  var badge=function(n){ return '<span style="background:var(--acento);color:#fff;border-radius:10px;padding:1px 9px;font-size:13px;margin-left:6px">'+n+'</span>'; };
+  var h;
+  if(pr.length===1){ var n1=pr[0].lineas.length; h=esc('📦 Te llegó la guía '+pr[0].id_entrega+' · '+n1+' producto'+(n1!==1?'s':''))+badge(1); }
+  else if(pr.length>1){ h=esc('📦 Te llegaron '+pr.length+' guías')+badge(pr.length); }
+  else if(pend.length){ h=esc('⏳ Guía '+pend[0].id+' enviando…'+(pend[0].error?(' ('+pend[0].error+')'):'')); }
+  else if(aviso){ h=esc(aviso); }
+  else { var pa=GUIA.lista.filter(function(g){ return g.estado==='por_aclarar'; }).length;
+         h=esc('📦 Guías'+(pa?(' · '+pa+' por aclarar'):'')); }
+  b.innerHTML=h;
+  b.style.display='';
+}
+function _guiaOv(id, titulo, sub, cuerpo, pie){
+  var old=document.getElementById(id); if(old) old.remove();
+  var ov=document.createElement('div'); ov.id=id;
+  ov.style.cssText='position:fixed;inset:0;background:var(--bg);z-index:66;display:flex;flex-direction:column;max-width:560px;margin:0 auto';
+  ov.innerHTML='<div style="display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--panel)">'+
+      '<button class="gv-cerrar" style="background:none;border:none;font-size:22px;color:var(--t1);cursor:pointer;line-height:1">‹</button>'+
+      '<div style="flex:1;min-width:0"><div style="font-weight:700;color:var(--t1);font-size:16px">'+titulo+'</div>'+
+      '<div style="font-size:11.5px;color:var(--t3)">'+sub+'</div></div></div>'+
+    '<div class="gv-cuerpo" style="flex:1;overflow-y:auto">'+cuerpo+'</div>'+
+    (pie?('<div style="padding:12px 14px calc(14px + env(safe-area-inset-bottom));border-top:2px solid var(--line);background:var(--panel)">'+pie+'</div>'):'');
+  document.body.appendChild(ov);
+  ov.querySelector('.gv-cerrar').onclick=function(){ ov.remove(); };
+  return ov;
+}
+function _guiaEstadoTxt(g){
+  if(_guiaEnCola('recibir', g.id_entrega) || GUIA.hechas[g.id_entrega]) return '⏳ recibida, enviando…';
+  if(g.estado==='enviada') return 'por recibir';
+  if(g.estado==='por_aclarar') return 'por aclarar';
+  return String(g.estado||'');
+}
+function abrirGuias(){
+  if(!OPERADOR){ alert('Tu sesión no está activa.\nEntra desde el portal con tu PIN.'); return; }
+  var pr=_guiaPorRecibir();
+  if(pr.length===1 && GUIA.lista.length===1) return guiaRecibirUI(pr[0]);
+  var cards=GUIA.lista.map(function(g,i){
+    var n=g.lineas.length, color=(g.estado==='por_aclarar')?'var(--bad,#C0504D)':'var(--acento)';
+    return '<button class="gv-card" data-i="'+i+'" style="width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-left:5px solid '+color+';border-radius:12px;padding:13px 14px;margin-bottom:10px;cursor:pointer">'+
+      '<div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:15px;color:var(--t1)">'+esc(g.id_entrega)+'</b>'+
+      '<span style="font-size:11px;color:var(--t3)">'+esc(_guiaHora(g.despacho_ts))+'</span></div>'+
+      '<div style="font-size:12.5px;color:var(--t2);margin-top:3px"><b style="color:'+color+'">'+esc(_guiaEstadoTxt(g))+'</b> · '+n+' producto'+(n!==1?'s':'')+' · a '+esc(g.destino||'')+'</div></button>';
+  }).join('');
+  var ov=_guiaOv('guiaListOv', '📦 Guías de Bodega Central', 'Toca una guía por recibir para confirmarla',
+    '<div style="padding:12px">'+(cards||'<div style="padding:30px;text-align:center;color:var(--t3)">No hay guías por recibir.</div>')+'</div>', '');
+  ov.querySelectorAll('.gv-card').forEach(function(c){ c.onclick=function(){
+    var g=GUIA.lista[parseInt(c.dataset.i,10)]; if(!g) return;
+    if(g.estado==='enviada' && !_guiaEnCola('recibir', g.id_entrega) && !GUIA.hechas[g.id_entrega]) guiaRecibirUI(g); else guiaVerUI(g);
+  }; });
+}
+/* sola lettura: un guía por aclarar (o già ricevuto e in viaggio) */
+function guiaVerUI(g){
+  var rows=g.lineas.map(function(l){
+    var dif=(l.q_recibida!=null && Number(l.q_recibida)!==Number(l.q_enviada));
+    var mot=''; GUIA_MOTIVOS.forEach(function(m){ if(m[0]===l.motivo_dif) mot=m[1]; });
+    return '<div style="padding:10px 14px;border-bottom:1px solid var(--line)">'+
+      '<div style="font-size:13.5px;font-weight:600;color:var(--t1)">'+esc(l.descripcion||l.sku)+' <small style="color:var(--t3)">#'+esc(l.sku)+'</small></div>'+
+      '<div style="font-size:12px;color:var(--t2)">Envió: '+esc(fmtQ(l.q_enviada))+' '+esc(_guiaUnidadTxt(l.sku,l.unidad))+
+        (l.q_recibida!=null?(' · Recibió: <b style="color:'+(dif?'var(--bad,#C0504D)':'var(--ok)')+'">'+esc(fmtQ(l.q_recibida))+'</b>'):'')+
+        (mot?(' · '+esc(mot)):'')+'</div></div>';
+  }).join('');
+  _guiaOv('guiaVerOv', '📦 '+esc(g.id_entrega), esc(_guiaEstadoTxt(g))+' · a '+esc(g.destino||'')+(g.recibe_ts?(' · recibida '+esc(_guiaHora(g.recibe_ts))):''), rows, '');
+}
+function guiaRecibirUI(g){
+  if(_guiaEnCola('recibir', g.id_entrega)){ guiaVerUI(g); return; }   // el gesto ya salió: no se responde dos veces
+  var opts='<option value="">Motivo…</option>'+GUIA_MOTIVOS.map(function(m){ return '<option value="'+m[0]+'">'+esc(m[1])+'</option>'; }).join('');
+  var rows=g.lineas.map(function(l,i){
+    return '<div class="gr-row" data-i="'+i+'" style="padding:10px 14px;border-bottom:1px solid var(--line)">'+
+      '<div style="font-size:13.5px;font-weight:600;color:var(--t1)">'+esc(l.descripcion||l.sku)+' <small style="color:var(--t3)">#'+esc(l.sku)+'</small></div>'+
+      '<div style="display:flex;align-items:center;gap:8px;margin-top:6px">'+
+        '<div style="flex:1;font-size:13px;color:var(--t2)">Envió: <b>'+esc(fmtQ(l.q_enviada))+'</b> '+esc(_guiaUnidadTxt(l.sku,l.unidad))+'</div>'+
+        '<button class="gr-tal" aria-pressed="true" style="padding:8px 12px;border-radius:9px;border:1.5px solid var(--ok);background:var(--ok);color:#fff;font-weight:700;font-size:13px;cursor:pointer">✓ Tal cual</button>'+
+        '<button class="gr-otro" style="padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--t1);font-size:13px;cursor:pointer">Otro número</button></div>'+
+      '<div class="gr-dif" style="display:none;margin-top:8px;gap:6px;flex-wrap:wrap;align-items:center">'+
+        '<input type="number" class="gr-q" inputmode="decimal" step="any" min="0" value="'+esc(String(l.q_enviada))+'" style="width:84px;padding:8px;border:1px solid var(--line);border-radius:9px;font-size:15px;text-align:right;background:var(--panel);color:var(--t1)">'+
+        '<select class="gr-mot" style="padding:8px;border:1px solid var(--line);border-radius:9px;font-size:13px;background:var(--panel);color:var(--t1)">'+opts+'</select>'+
+        '<input class="gr-nota" maxlength="300" placeholder="Nota (opcional)" style="flex:1;min-width:120px;padding:8px;border:1px solid var(--line);border-radius:9px;font-size:13px;background:var(--bg);color:var(--t1)">'+
+      '</div></div>';
+  }).join('');
+  var ov=_guiaOv('guiaRecOv', '📦 Recibir '+esc(g.id_entrega),
+    g.lineas.length+' producto'+(g.lineas.length!==1?'s':'')+' · a '+esc(g.destino||'')+' · si llegó distinto, toca «Otro número»', rows,
+    '<button id="grGo" style="width:100%;padding:15px;border:none;border-radius:12px;background:var(--acento);color:#fff;font-weight:800;font-size:16px;cursor:pointer;touch-action:manipulation">✓ Recibir</button>');
+  ov.querySelectorAll('.gr-row').forEach(function(row){
+    var tal=row.querySelector('.gr-tal'), otro=row.querySelector('.gr-otro'), dif=row.querySelector('.gr-dif');
+    tal.onclick=function(){ tal.setAttribute('aria-pressed','true'); tal.style.background='var(--ok)'; tal.style.color='#fff'; dif.style.display='none'; };
+    otro.onclick=function(){ tal.setAttribute('aria-pressed','false'); tal.style.background='var(--panel)'; tal.style.color='var(--ok)'; dif.style.display='flex';
+      var q=row.querySelector('.gr-q'); if(q){ q.focus(); try{ q.select(); }catch(e){} } };
+  });
+  ov.querySelector('#grGo').onclick=function(){ guiaRecibir(g, ov); };
+}
+function guiaRecibir(g, ov){
+  if(!OPERADOR){ alert('Tu sesión no está activa.\nEntra desde el portal con tu PIN.'); return; }
+  if(_guiaEnCola('recibir', g.id_entrega)){ ov.remove(); pintarGuiaBtn(); guiaFlush(); return; }
+  var lineas=[], falta=null;
+  ov.querySelectorAll('.gr-row').forEach(function(row){
+    if(falta) return;
+    var l=g.lineas[parseInt(row.dataset.i,10)];
+    var x={ linea:l.linea, q_recibida:Number(l.q_enviada) };
+    if(row.querySelector('.gr-tal').getAttribute('aria-pressed')!=='true'){
+      var qEl=row.querySelector('.gr-q'), q=parseFloat(String(qEl.value).replace(',','.'));
+      if(!isFinite(q) || q<0){ qEl.style.borderColor='var(--bad)'; falta='La cantidad de «'+(l.descripcion||l.sku)+'» no es un número válido.'; return; }
+      x.q_recibida=q;
+      if(q!==Number(l.q_enviada)){
+        var mEl=row.querySelector('.gr-mot'), mot=mEl.value;
+        if(!mot){ mEl.style.borderColor='var(--bad)'; falta='Si llegó distinto, dime el motivo de «'+(l.descripcion||l.sku)+'».'; return; }
+        x.motivo_dif=mot;
+        var nota=(row.querySelector('.gr-nota').value||'').trim(); if(nota) x.nota_dif=nota.slice(0,300);
+      }
+    }
+    lineas.push(x);
+  });
+  if(falta){ alert(falta); return; }
+  // 🔑 la chiave nasce QUI, una volta: i ritentativi della coda portano lo stesso uid_gesto
+  var payload={ action:'guiaRecibir', id_entrega:g.id_entrega, uid_gesto:_guiaNuevoUid('GR'), responsable:OPERADOR, ts:Date.now(), lineas:lineas };
+  var c=_guiaColaLeer();
+  c.push({ tipo:'recibir', code:CTX_CODE, id:g.id_entrega, n:lineas.length, payload:payload, token:_firmaSesion()||'',
+           estado:'pending', ts:new Date().toISOString(), intentos:0, error:'' });
+  _guiaColaGuardar(c);
+  ov.remove(); var lo=document.getElementById('guiaListOv'); if(lo) lo.remove();
+  pintarGuiaBtn();
+  setTimeout(guiaFlush, 0);   // la rete DOPO: il tocco ha già risposto
+}
+
+// ── BC che manda ─────────────────────────────────────────────────────────────
+function bcGuiaMontar(){
+  var home=document.getElementById('bcHome'); if(!home || document.getElementById('bcGuiaBtn')) return;
+  var b=document.createElement('button'); b.id='bcGuiaBtn';
+  b.style.cssText='display:none;width:100%;margin-top:10px;padding:17px 16px;border:1.5px solid var(--acento);border-radius:14px;background:var(--panel);cursor:pointer;text-align:left;touch-action:manipulation';
+  b.innerHTML='<div style="font-weight:800;font-size:17px;color:var(--acento)">🚚 Enviar guía a cocina</div>'+
+    '<div style="font-size:12.5px;color:var(--t2);margin-top:3px">Arma la guía: el stock se mueve cuando el local la recibe</div>';
+  b.onclick=abrirGuiaEnviar;
+  var st=document.createElement('div'); st.id='bcGuiaEstado'; st.style.cssText='display:none;font-size:12.5px;color:var(--t2);padding:8px 4px 0';
+  home.appendChild(b); home.appendChild(st);
+}
+function pintarBcGuia(){
+  if(!ES_BC) return;
+  var b=document.getElementById('bcGuiaBtn'), st=document.getElementById('bcGuiaEstado'); if(!b || !st) return;
+  b.style.display=(GUIA.estado==='accesa' && _guiaActivo()) ? '' : 'none';
+  var pend=_guiaColaLeer().filter(function(x){ return x.tipo==='enviar'; });
+  var aviso=(GUIA.aviso && Date.now()<GUIA.aviso.hasta) ? GUIA.aviso.txt : '';
+  var lin=pend.map(function(x){ return '⏳ Enviando guía '+x.id+' · '+x.n+' producto'+(x.n!==1?'s':'')+(x.error?(' — '+x.error+' · reintenta sola'):''); });
+  if(aviso) lin.push(aviso);
+  st.innerHTML=lin.map(esc).join('<br>');
+  st.style.display=lin.length ? '' : 'none';
+}
+function _guiaBorrLeer(){
+  var d=null; try{ d=JSON.parse(localStorage.getItem(GUIA.BORR_KEY)||'null'); }catch(e){}
+  var locs=Object.keys(GUIA_DESTINOS);
+  if(!d || typeof d!=='object') d={};
+  if(!GUIA_DESTINOS[d.local]) d.local=locs[0];
+  if(GUIA_DESTINOS[d.local].indexOf(d.destino)<0) d.destino=GUIA_DESTINOS[d.local][0];
+  if(!Array.isArray(d.lineas)) d.lineas=[];
+  if(typeof d.nota!=='string') d.nota='';
+  return d;
+}
+function _guiaBorrGuardar(d){ try{ localStorage.setItem(GUIA.BORR_KEY, JSON.stringify(d)); }catch(e){} }
+function _guiaBuscar(t){
+  var q=norm(t); if(!q) return [];
+  var w=q.split(' '), out=[];
+  for(var i=0;i<VOCAB.length && out.length<8;i++){
+    var v=VOCAB[i]; if(!v || !v.sku || skuOcultoLocal(v.sku)) continue;
+    var hay=norm(v.nombre)+' '+(v.alias||[]).map(norm).join(' ')+' '+String(v.sku);
+    if(w.every(function(x){ return hay.indexOf(x)>=0; })) out.push(v);
+  }
+  return out;
+}
+function abrirGuiaEnviar(){
+  if(!OPERADOR){ alert('Tu sesión no está activa.\nEntra desde el portal con tu PIN.'); return; }
+  var d=_guiaBorrLeer();
+  var nomLoc=function(k){ return (CONTEXTOS[k]&&CONTEXTOS[k].nombre)||k; };
+  var pie='<input id="geNota" maxlength="500" placeholder="Nota (opcional)" style="width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;background:var(--bg);color:var(--t1);margin-bottom:10px">'+
+    '<button id="geGo" style="width:100%;padding:15px;border:none;border-radius:12px;background:var(--acento);color:#fff;font-weight:800;font-size:16px;cursor:pointer;touch-action:manipulation">🚚 Enviar</button>';
+  var cuerpo='<div style="padding:12px 14px">'+
+      '<div style="font-size:12px;color:var(--t3);margin-bottom:4px">Local</div><div id="geLoc" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>'+
+      '<div style="font-size:12px;color:var(--t3);margin-bottom:4px">Va a</div><div id="geDest" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div>'+
+      '<input id="geBusca" placeholder="🔎 Busca un producto (nombre o código)" autocomplete="off" style="width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;font-size:14px;background:var(--bg);color:var(--t1)">'+
+      '<div id="geRes" style="margin-top:6px"></div>'+
+      '<div id="geLin" style="margin-top:10px"></div></div>';
+  var ov=_guiaOv('guiaEnvOv', '🚚 Guía a cocina', 'Bodega Central → el local · el stock se mueve cuando lo reciben', cuerpo, pie);
+  var nota=ov.querySelector('#geNota'); nota.value=d.nota;
+  nota.oninput=function(){ d.nota=nota.value; _guiaBorrGuardar(d); };
+  var chip=function(on, txt, attr){ return '<button '+attr+' style="padding:9px 14px;border-radius:10px;border:1.5px solid var(--acento);background:'+(on?'var(--acento)':'var(--panel)')+';color:'+(on?'#fff':'var(--acento)')+';font-weight:700;font-size:14px;cursor:pointer">'+esc(txt)+'</button>'; };
+  function pintarDest(){
+    var lc=ov.querySelector('#geLoc'), dc=ov.querySelector('#geDest');
+    lc.innerHTML=Object.keys(GUIA_DESTINOS).map(function(k){ return chip(k===d.local, nomLoc(k), 'data-loc="'+esc(k)+'"'); }).join('');
+    dc.innerHTML=GUIA_DESTINOS[d.local].map(function(s){ return chip(s===d.destino, s, 'data-dest="'+esc(s)+'"'); }).join('');
+    lc.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ d.local=b.dataset.loc; if(GUIA_DESTINOS[d.local].indexOf(d.destino)<0) d.destino=GUIA_DESTINOS[d.local][0]; _guiaBorrGuardar(d); pintarDest(); }; });
+    dc.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ d.destino=b.dataset.dest; _guiaBorrGuardar(d); pintarDest(); }; });
+  }
+  function pintarLin(){
+    var lc=ov.querySelector('#geLin');
+    if(!d.lineas.length){ lc.innerHTML='<div style="padding:18px;text-align:center;color:var(--t3);font-size:13px">Busca arriba y toca un producto para sumarlo a la guía.</div>'; }
+    else lc.innerHTML=d.lineas.map(function(l,i){
+      return '<div style="display:flex;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line)">'+
+        '<div style="flex:1;min-width:0"><div style="font-size:13.5px;font-weight:600;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(l.nombre)+'</div>'+
+        '<div style="font-size:11px;color:var(--t3)">SKU '+esc(l.sku)+' · en '+esc(_guiaUnidadTxt(l.sku,l.unidad))+'</div></div>'+
+        '<input type="number" class="ge-q" data-i="'+i+'" inputmode="decimal" step="any" min="0" value="'+esc(l.q==null?'':String(l.q))+'" placeholder="cant." style="width:78px;padding:8px;border:1px solid var(--line);border-radius:9px;font-size:15px;text-align:right;background:var(--panel);color:var(--t1)">'+
+        '<button class="ge-x" data-i="'+i+'" aria-label="Quitar" style="background:none;border:none;font-size:18px;color:var(--t3);cursor:pointer;padding:6px">✕</button></div>';
+    }).join('');
+    lc.querySelectorAll('.ge-q').forEach(function(inp){ inp.oninput=function(){ var i=parseInt(inp.dataset.i,10); d.lineas[i].q=inp.value; inp.style.borderColor=''; _guiaBorrGuardar(d); }; });
+    lc.querySelectorAll('.ge-x').forEach(function(x){ x.onclick=function(){ d.lineas.splice(parseInt(x.dataset.i,10),1); _guiaBorrGuardar(d); pintarLin(); }; });
+    var go=ov.querySelector('#geGo'); if(go) go.textContent='🚚 Enviar'+(d.lineas.length?(' · '+d.lineas.length+' producto'+(d.lineas.length!==1?'s':'')):'');
+  }
+  var busca=ov.querySelector('#geBusca'), res=ov.querySelector('#geRes');
+  busca.oninput=function(){
+    var m=_guiaBuscar(busca.value);
+    res.innerHTML=m.map(function(v){
+      return '<button class="ge-r" data-sku="'+esc(v.sku)+'" style="display:block;width:100%;text-align:left;padding:9px 12px;margin-bottom:4px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--t1);font-size:13.5px;cursor:pointer">'+esc(nomSku(v))+'</button>';
+    }).join('') || (busca.value.trim()?'<div style="font-size:12px;color:var(--t3);padding:4px 2px">Sin resultados.</div>':'');
+    res.querySelectorAll('.ge-r').forEach(function(b){ b.onclick=function(){
+      var sku=b.dataset.sku, v=skuItem(sku); if(!v) return;
+      var ya=-1; d.lineas.forEach(function(l,i){ if(l.sku===sku) ya=i; });
+      if(ya<0){ d.lineas.push({ sku:sku, nombre:v.nombre, unidad:(esPeso(sku)?'UTM':'UO'), q:'' }); ya=d.lineas.length-1; _guiaBorrGuardar(d); }
+      busca.value=''; res.innerHTML=''; pintarLin();
+      var q=ov.querySelector('.ge-q[data-i="'+ya+'"]'); if(q) q.focus();
+    }; });
+  };
+  pintarDest(); pintarLin();
+  ov.querySelector('#geGo').onclick=function(){ guiaEnviar(d, ov); };
+}
+function guiaEnviar(d, ov){
+  if(!OPERADOR){ alert('Tu sesión no está activa.\nEntra desde el portal con tu PIN.'); return; }
+  if(!d.lineas.length){ alert('La guía no tiene productos.\nBusca y toca un producto para sumarlo.'); return; }
+  var mal=-1, lineas=d.lineas.map(function(l,i){
+    var q=parseFloat(String(l.q==null?'':l.q).replace(',','.'));
+    if(!isFinite(q) || q<=0){ if(mal<0) mal=i; }
+    return { linea:i+1, sku:l.sku, q:q, unidad:l.unidad };
+  });
+  if(mal>=0){ var el=ov.querySelector('.ge-q[data-i="'+mal+'"]'); if(el){ el.style.borderColor='var(--bad)'; el.focus(); }
+    alert('Falta la cantidad de «'+d.lineas[mal].nombre+'» (mayor que 0).'); return; }
+  // 🔑 id_entrega e uid_gesto nascono QUI, al primo tocco, e viaggiano col gesto: ogni ritentativo li ripete
+  var id=_guiaNuevoId();
+  var payload={ action:'guiaEnviar', id_entrega:id, uid_gesto:_guiaNuevoUid('GE'), responsable:OPERADOR,
+                local_destino:d.local, destino:d.destino, ts:Date.now(), lineas:lineas };
+  if((d.nota||'').trim()) payload.nota=d.nota.trim().slice(0,500);
+  var c=_guiaColaLeer();
+  c.push({ tipo:'enviar', code:'bc', id:id, n:lineas.length, payload:payload, borrador:d, token:_firmaSesion()||'',
+           estado:'pending', ts:new Date().toISOString(), intentos:0, error:'' });
+  _guiaColaGuardar(c);
+  try{ localStorage.removeItem(GUIA.BORR_KEY); }catch(e){}
+  ov.remove();
+  pintarBcGuia();
+  setTimeout(guiaFlush, 0);   // la rete DOPO
+}
+
+// ── la coda del guía ─────────────────────────────────────────────────────────
+/* un tentativo: {fin:'ok'|'rechazo'|'reintenta', j, error, sinFirma} */
+async function _guiaPost(x){
+  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  var tid=ctl?setTimeout(function(){ try{ctl.abort();}catch(e){} }, 15000):null;
+  try{
+    /* la firma va nell'HEADER (come _invBordo): quella timbrata col gesto vince su quella di adesso */
+    var f=x.token||_firmaSesion(), h={ 'X-Borde-Token': BORDE_REG.T, 'Content-Type': 'text/plain' };
+    if(f) h['X-Firma']=f;
+    var r=await fetch(BORDE_REG.URL+'/inventario/'+encodeURIComponent(x.code),
+                      { method:'POST', headers:h, body:JSON.stringify(x.payload), signal: ctl?ctl.signal:undefined });
+    var j=null; try{ j=await r.json(); }catch(e){}
+    if(!j) return { fin:'reintenta', error:'respuesta ilegible ('+r.status+')' };
+    // STRETTO come la coda dei lotes: «ok» solo con l'eco del NOSTRO id_entrega
+    if(j.ok===true && j.id_entrega===x.payload.id_entrega) return { fin:'ok', j:j };
+    if(j.error==='firma_vencida' || j.error==='firma_requerida'){ _firmaAlPin(); return { fin:'reintenta', error:'FIRMA: vuelve a entrar con tu PIN', sinFirma:true }; }
+    // la leva spenta DOPO il gesto: il gesto è valido e non è scritto → resta in coda, non si perde
+    if(j.error==='ruta_apagada') return { fin:'reintenta', error:'la guía electrónica está apagada, queda en espera' };
+    if(r.status===400 && j.definitivo) return { fin:'rechazo', j:j };
+    return { fin:'reintenta', error:String(j.error||('HTTP '+r.status)).slice(0,120) };
+  }catch(e){ return { fin:'reintenta', error:'sin respuesta' }; }
+  finally { if(tid) clearTimeout(tid); }
+}
+async function guiaFlush(){
+  if(GUIA._flushing || !navigator.onLine) return;
+  GUIA._flushing=true;
+  try{
+    var c=_guiaColaLeer();
+    for(var i=0;i<c.length;i++){
+      var x=c[i]; if(!x || !x.payload) continue;
+      var res=await _guiaPost(x);
+      var cc=_guiaColaLeer(), k=-1;
+      cc.forEach(function(y,j){ if(y && y.tipo===x.tipo && y.id===x.id) k=j; });
+      if(k<0) continue;   // tolto da un'altra scheda nel frattempo
+      if(res.fin==='ok'){
+        cc.splice(k,1);
+        if(x.tipo==='recibir'){
+          GUIA.hechas[x.id]=1;
+          var est=(res.j && res.j.estado==='por_aclarar') ? ' · queda por aclarar lo que no cuadró' : '';
+          GUIA.aviso={ txt:'✅ Guía '+x.id+' recibida'+est, hasta:Date.now()+15000 };
+          setTimeout(function(){ pintarGuiaBtn(); }, 15100);
+          setTimeout(guiaRefrescar, 1500);
+        } else {
+          GUIA.aviso={ txt:'✅ Guía '+x.id+' enviada · '+x.n+' producto'+(x.n!==1?'s':''), hasta:Date.now()+10*60*1000 };
+        }
+      } else if(res.fin==='rechazo'){
+        cc.splice(k,1);
+        var motivo=String((res.j && res.j.error) || 'sin motivo');
+        if(x.tipo==='enviar' && x.borrador){
+          // nada quedó escrito (una transacción): las líneas vuelven a la bozza, SIN id (una corrección es una guía nueva)
+          var b=x.borrador; delete b.id_entrega; _guiaBorrGuardar(b);
+        }
+        (function(t, id, m){ setTimeout(function(){
+          alert('⚠️ La guía '+id+' NO quedó registrada:\n\n'+m+'\n\n'+
+                (t==='enviar' ? 'Las líneas volvieron a «Enviar guía a cocina»: corrige y envíala de nuevo.' : 'Revisa la guía y avisa al encargado.'));
+        }, 50); })(x.tipo, x.id, motivo);
+        if(x.tipo==='recibir') setTimeout(guiaRefrescar, 1500);
+      } else {
+        cc[k].intentos=(cc[k].intentos||0)+1; cc[k].error=res.error||'';
+        if(res.sinFirma) cc[k].token='';
+      }
+      _guiaColaGuardar(cc);
+      pintarGuiaBtn(); pintarBcGuia();
+    }
+  } finally { GUIA._flushing=false; pintarGuiaBtn(); pintarBcGuia(); }
+}
+setTimeout(function(){
+  try{
+    if(ES_BC) bcGuiaMontar();
+    var gb=document.getElementById('guiaBtn'); if(gb) gb.onclick=abrirGuias;
+    pintarGuiaBtn(); pintarBcGuia();
+    guiaRefrescar();
+    if(navigator.onLine && _guiaColaLeer().length) guiaFlush();
+  }catch(e){}
+}, 0);
+setInterval(function(){ if(navigator.onLine && _guiaColaLeer().length) guiaFlush(); }, 20000);
+window.addEventListener('online', function(){ if(_guiaColaLeer().length) guiaFlush(); });
+document.addEventListener('visibilitychange', function(){
+  if(document.hidden) return;
+  if(navigator.onLine && _guiaColaLeer().length) guiaFlush();
+  if(Date.now()-GUIA.ultimaLectura > (GUIA.estado==='accesa' ? 60*1000 : GUIA.POLL_OFF_MS)) guiaRefrescar();
+});
 
 // ---------- init ----------
 // Service Worker (apertura offline) — sw.js debe estar en el repo junto al HTML
