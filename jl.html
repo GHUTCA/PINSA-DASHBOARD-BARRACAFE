@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.103</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.106</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.103'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.106'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -2510,8 +2510,9 @@ function jlSpOn() { return !DEMO && salLocale('sin_pago_borde_on') && !!(SES.pin
 function jlSpRiga(x) {
   var m = String(x.m);
   if (CX.m === m && jlCxOn()) return jlCxRiga(x);   // [v0.6.103 · #125 CANJE] la scheda del canje al posto della riga
+  if (PT.m === m && SP.m !== m && jlPtOn()) return jlPtRiga(x);   // [v0.6.106 · #125 P8] la scheda «Revisado en MP · liberar» al posto della riga
   if (SP.m !== m || !jlSpOn()) return '<div class="fila2">' + (jlSpOn() ? '<button class="azione" style="margin-top:4px" data-a="spAbre" data-k="' + esc(m) + '">Cerrar sin pago</button>'
-    : '<button class="azione" style="margin-top:4px" disabled>Cerrar sin pago</button>') + jlCxBoton(x) + '</div>';   // [v0.6.103] «Canje» accanto, solo a leva canje_on (spenta: la riga della v0.6.102)
+    : '<button class="azione" style="margin-top:4px" disabled>Cerrar sin pago</button>') + jlCxBoton(x) + jlPtBoton(x) + '</div>';   // [v0.6.103] «Canje» accanto, solo a leva canje_on (spenta: la riga della v0.6.102) · [v0.6.106] «Revisado en MP · liberar», solo a leva point_pago_on (spenta: la riga della v0.6.103)
   /* [v0.6.44 · 💵 🟡 ①] il numero che il JL firma è il RESTO del bordo (/saldi), non i pedidos aperti: dopo un parziale `x.tot` dice il consumo intero */
   var cifra = (SP.restoSt === 'ok' && SP.resto != null) ? SP.resto : x.tot, giaPag = (SP.restoSt === 'ok' && SP.resto != null && SP.resto < x.tot) ? x.tot - SP.resto : 0;
   return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">Mesa ' + esc(m) + ' · ' + pesos(cifra) + ' sin cobrar</p>' +
@@ -2702,6 +2703,62 @@ async function cxManda(m) {
   } else {
     if (j && j.ok === false && j.definitivo) { delete CX.uid[m]; delete CX.campi[m]; }   // un no definitivo chiude il gesto: il prossimo tocco è un gesto nuovo
     CX.msg = cxFrase(j);
+  }
+  jlPinta(true);
+}
+/* ═══ [25-dic · v0.6.106 · PROGRAMMATRICE #125 P8 · vertice 02:3x, decisione 3] «REVISADO EN MP · LIBERAR» DEL JL ═══
+   Il bordo (pinsita-borde ramo p125-point-c2a, `_pointRevisado`) ha il verbo `revisadoMpLiberar` su `/pedido-staff`: lo firma solo il JL col PIN
+   (`_firmaColFreno('jl')`), deduplica su `uid_gesto`, scrive il fatto con l'attore. Libera due cose: il `cobrado` di una cuenta (vuole `conto_id` e
+   l'`idem` del 409 `cobro_a_revisar`, che conosce solo il COBRAR: lì il JL firma col PIN scritto sul telefono della cassa, point_cobrar.js) e la
+   `mesa_da_guardare` di una mesa (vuole solo la mesa: si firma da QUI). Qui:
+   · il bottone accanto a «Cerrar sin pago» e «Canje», SOLO a leva `point_pago_on` di /salud (salLocale, come canje_on) e con la sessione del JL
+     (il PIN della sessione, come il canje). Spenta: nessun bottone, la riga della v0.6.103 byte per byte;
+   · `uid_gesto` nasce UNA volta per mesa al primo «Liberar» e resta fino a un esito certo: il ritento («No sé si llegó») manda lo stesso uid;
+   · nessuna schermata aspetta la rete: solo il tocco aspetta il bordo, con un tetto di 8 s; nessun ritento da solo;
+   · ogni rifiuto ha la sua frase (tú); uno sconosciuto dice il suo nome. */
+var PT = { m: '', uid: {}, vuelo: false, msg: '' };   // uid: per mesa, fino all'esito
+var PT_FRASI = { leva_spenta: 'La Point no está activa en este local.', pin_jl_requerido: 'Lo libera solo el JL con su PIN.', pin_jl_invalido: 'Tu PIN no vale ahora: vuelve a entrar.',
+  nada_que_liberar: 'Esta mesa no tiene nada que liberar en la Point.', mesa_invalida: 'No reconozco esta mesa.', uid_gesto_invalido: 'Vuelve a tocar «Liberar».' };
+function jlPtOn() { return !DEMO && salLocale('point_pago_on') && !!SES.pin; }
+function jlPtBoton(x) { return jlPtOn() ? '<button class="azione" style="margin-top:4px" data-a="ptAbre" data-k="' + esc(String(x.m)) + '">Revisado en MP · liberar</button>' : ''; }
+function jlPtRiga(x) {
+  var m = String(x.m), dub = !!PT.uid[m];
+  return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">Mesa ' + esc(m) + ' · liberar la Point</p>' +
+    '<p>Úsalo solo después de mirar la mesa, cuando la caja ve «Esta mesa hay que mirarla antes de cobrar».</p>' +
+    '<p style="font-size:12px;color:var(--ink2)">Si la caja ve «Hay un cobro en MP que no está en el sistema», revisa en MP y libéralo en la caja con tu PIN: ahí está el dato del cobro.</p>' +
+    (dub && !PT.vuelo ? '<p style="font-size:12px;color:var(--ink2)">Es el mismo toque de antes: no se duplica.</p>' : '') +
+    (PT.msg ? '<p style="color:' + (PT.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700">' + esc(PT.msg) + '</p>' : '') +
+    '<div class="fila2"><button class="azione" data-a="ptNo"' + (PT.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione rojo" data-a="ptSi" data-k="' + esc(m) + '"' + (PT.vuelo ? ' disabled' : '') + '>' +
+    (PT.vuelo ? '…' : 'Liberar la mesa ' + esc(m)) + '</button></div><p style="font-size:11px;color:var(--ink3)">Queda firmado a tu nombre.</p></div>';
+}
+/* pura: il messaggio di un esito che non è un sì */
+function ptFrase(j) {
+  if (!j) return '⏳ No sé si llegó: toca de nuevo, no se duplica.';
+  if (/^pin_(jl_)?bloqueado/.test(String(j.error))) return '✋ PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '');
+  return '✋ ' + (PT_FRASI[j.error] || ('No se pudo liberar (' + String(j.error || 'sin respuesta').slice(0, 40) + ').'));
+}
+function ptAzione(a, k) {
+  if (a === 'ptAbre') { if (!jlPtOn()) return; SP.m = ''; SP.mot = ''; SP.msg = ''; CX.m = ''; CX.msg = ''; PT.m = String(k); PT.msg = ''; jlPinta(true); }
+  else if (a === 'ptNo') { if (PT.vuelo) return; PT.m = ''; PT.msg = ''; jlPinta(true); }
+  else if (a === 'ptSi') ptManda(k);
+}
+async function ptManda(m) {
+  m = String(m); if (PT.vuelo || !jlPtOn() || PT.m !== m) return;
+  var uid = PT.uid[m] || cjUid('PTR'); PT.uid[m] = uid;
+  PT.vuelo = true; PT.msg = ''; jlPinta(true);
+  var ctrl = new AbortController(), to = setTimeout(function () { ctrl.abort(); }, 8000), j = null;
+  try {
+    var r = await fetch(CFG.BORDE + '/pedido-staff/' + encodeURIComponent(CFG.LOCAL) + '?t=' + encodeURIComponent(CFG.T), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal, cache: 'no-store',
+      body: JSON.stringify({ action: 'revisadoMpLiberar', local: CFG.LOCAL, app: 'jl', cli_ver: JL_VER, uid_gesto: uid, pin_jl: SES.pin, nombre: SES.user, dispositivo_id: jlDisp(), mesa: m }) });
+    j = await r.json().catch(function () { return null; });
+  } catch (e) { j = null; }
+  clearTimeout(to); PT.vuelo = false;
+  if (j && j.ok === true) {
+    delete PT.uid[m]; PT.m = ''; PT.msg = '';
+    CJ.msg = '✓ Mesa ' + m + ': la Point quedó liberada' + (j.quien ? ' · por ' + String(j.quien) : '');
+  } else {
+    if (j && j.ok === false && (j.definitivo || j.borde)) delete PT.uid[m];   // un no del bordo non ha scritto niente: il prossimo tocco è un gesto nuovo
+    PT.msg = ptFrase(j);
   }
   jlPinta(true);
 }
@@ -4155,6 +4212,7 @@ document.querySelector('.app').addEventListener('click', function (ev) {
   else if (a === 'cxAbre') { cxAbre(el.getAttribute('data-k')); }   // [v0.6.103 · #125 CANJE]
   else if (a === 'cxNo') { cxNo(); }
   else if (a === 'cxSi') { cxManda(el.getAttribute('data-k')); }
+  else if (a === 'ptAbre' || a === 'ptNo' || a === 'ptSi') { ptAzione(a, el.getAttribute('data-k')); }   // [v0.6.106 · #125 P8] «Revisado en MP · liberar»
   else if (a === 'spAbre') { CX.m = ''; SP.m = el.getAttribute('data-k'); SP.mot = SP.mm[SP.m] || ''; SP.msg = ''; jlPinta(true); jlSpResto(SP.m); }   // [v0.6.44] il resto   // [v0.6.40] J1
   else if (a === 'spMot') { if (!SP.vuelo && !SP.uid[SP.m]) { SP.mot = el.getAttribute('data-k'); SP.msg = ''; jlPinta(true); } }
   else if (a === 'spNo') { if (!SP.vuelo) { SP.m = ''; SP.mot = ''; SP.msg = ''; jlPinta(true); } }
