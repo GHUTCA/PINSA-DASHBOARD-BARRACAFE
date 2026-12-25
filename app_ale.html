@@ -132,7 +132,8 @@
          dibuja antes de la red; una elección nueva dice «calculando…».
          v0.1.14 (#123, Alberto 25-dic 10:59-11:06, vertice 11:09 y 11:12; la v0.1.13 queda para el Presupuesto de enero): «‹ Volver» arriba de
          cada paso (y el «atrás» del teléfono, una entrada propia en el historial); Día = Hoy · Ayer · Otro día (calendario, hoy−400 … ayer,
-         periodo dia:AAAA-MM-GG; sin el período en ale_luz se dice «llega con la actualización de LUZ»); Producto = hasta 4 elegidos, de una o
+         periodo dia:AAAA-MM-GG, detrás de la leva estadistica_dia_on de /salud, APAGADA: vertice 11:32; encendida con una ale_luz sin el
+         período se dice «llega con la actualización de LUZ»); Producto = hasta 4 elegidos, de una o
          más categorías, UNA lectura venta_categoria:<categoria>:<periodo> por categoría, filtrada aquí por id; el mes que no responde se dice.
        · PRESUPUESTO (mockup v5, 2ebd1062): escondido mientras la leva presupuesto_ale_on de GET /salud (flags, lista de locales; "" = apagada)
          no trae este local; /salud se lee sin firma y lo leído se guarda como lo demás. Fuente: GET /socios/luz q=presupuesto_ale (id exacto,
@@ -1666,6 +1667,7 @@ function leeCarta(){
 }
 function leeVc(){
   if (!SESION || EST.paso !== 'res') return;
+  if (esDiaPer(EST.per) && !diaOn()) return;   // v0.1.14 · con la leva de Otro día apagada no sale ninguna lectura dia:
   estCats().forEach(function(cat){   // v0.1.14 · una lectura por categoría, en paralelo (leer() no espera a la anterior)
     var k = estClaveDe(cat); desdeGuardado(k);
     if (VUELO[k] || (S[k] && !S[k].cache && Date.now() - (S[k].t || 0) < EST_MS)) return;
@@ -1758,12 +1760,12 @@ function pintaEst(){
     var filas = EST_PER[EST.gran].map(function(p){
           return '<button type="button" class="' + (p[0] === EST.per ? 'on' : '') + '" data-ep="per" data-v="' + p[0] + '"><span>' + esc(p[1]) + '<small>' + esc(perSub(p[0])) + '</small></span><i>›</i></button>'; }).join('');
     /* v0.1.14 · Otro día (Alberto 10:59, vertice 11:09): un calendario de los últimos EST_DIAS_ATRAS días, hasta ayer */
-    if (EST.gran === 'dia') { var od = esDiaPer(EST.per);
+    if (EST.gran === 'dia' && diaOn()) { var od = esDiaPer(EST.per);   // v0.1.14 · sólo con la leva estadistica_dia_on (vertice 11:32)
       filas += '<label class="ep-otro' + (od ? ' on' : '') + '"><span>Otro día<small>' + esc(od ? perSub(EST.per) : 'elige en el calendario') + '</small></span>'
         + '<input type="date" id="estDia" aria-label="Elige el día" value="' + esc(od ? EST.per.slice(4) : '') + '" min="' + esc(estDiaMin()) + '" max="' + esc(estDiaMax()) + '"></label>'; }
     h = cab(EST.modo === 'producto' ? selTit() : catNombre(EST.cat)) + migas() + seg('gran', EST_GRAN, EST.gran, 'Período')
       + '<nav class="ep-lista" aria-label="Período">' + filas + '</nav>'
-      + '<div class="ep-pie">Día de 06:00 a 06:00 · semana de lunes a domingo. Ya marcado: el período en curso.' + (EST.gran === 'dia' ? ' Otro día: hasta ' + EST_DIAS_ATRAS + ' días atrás.' : '') + '</div>';
+      + '<div class="ep-pie">Día de 06:00 a 06:00 · semana de lunes a domingo. Ya marcado: el período en curso.' + (EST.gran === 'dia' && diaOn() ? ' Otro día: hasta ' + EST_DIAS_ATRAS + ' días atrás.' : '') + '</div>';
   } else h = pintaEstRes(cab);
   el.innerHTML = (EST.paso === 'inicio' ? '' : volver()) + h;
 }
@@ -1771,10 +1773,12 @@ function pintaEst(){
 function estMesLento(k){ var f = FALLO[k]; return !!f && /^(pg_no_responde|tardó_demasiado|http_502|http_504)$/.test(f.code) && /^(este_mes|mes_pasado)$/.test(EST.per); }
 function vcFalla(k){
   var o = S[k], r = o && o.res, v = r && r.valor;
+  if (esDiaPer(EST.per) && !diaOn()) return EST_APAGADA;   // v0.1.14 · la leva de Otro día se apagó con un día elegido: no se lee ni se pinta
   /* el limite declarado del mes (pagina 123, vertice 11:09: hasta el fósil, lun 28 a más tardar): se dice qué pasa, con el código al lado; ningún tampón */
   if (!r) return VUELO[k] ? 'calculando…' : estMesLento(k) ? 'El mes todavía tarda demasiado en calcularse: lo estamos arreglando. Día y Semana sí responden. (' + codTxt(FALLO[k]) + ')' : FALLO[k] ? porque(k).l : 'calculando…';
   if (r.estado === 'no_esta') return 'No hay pedidos de esos días en el sistema' + (r.falta ? ': ' + String(r.falta) : '') + '.';
   /* Otro día con la LUZ de antes (ale_luz sin el período dia:AAAA-MM-GG): lo dice tal cual, con la frase de LUZ al lado, y no se rompe */
+  /* sólo con la leva encendida y una ale_luz sin C3 (leva encendida antes de tiempo): se dice tal cual, con la frase de LUZ */
   if (r.estado === 'no_entiendo' && esDiaPer(EST.per)) return 'Elegir otro día todavía no está en el sistema: llega con la actualización de LUZ. Hoy y Ayer sí responden.' + (r.motivo ? ' (LUZ: ' + String(r.motivo) + ')' : '');
   if (r.estado === 'no_entiendo' || !v) return r.motivo ? String(r.motivo) : 'LUZ no entendió esta elección.';
   if (!v.total || num(v.total.total) == null) return mensajeError('forma');
@@ -1881,7 +1885,7 @@ function estAccion(a, val){
   }
   else if (a === 'ver') { if (EST.sel.length) EST.paso = 'per'; }
   else if (a === 'gran') { EST.gran = val; EST.per = EST_PER[val][0][0]; }   // el en curso, marcado
-  else if (a === 'per') { EST.per = val; EST.paso = 'res'; }
+  else if (a === 'per') { if (esDiaPer(val) && !diaOn()) return; EST.per = val; EST.paso = 'res'; }   // v0.1.14 · dia: sólo con la leva
   if (EST.paso === 'res') leeVc();
   pintaEst(); estHist(); var b = $('b-est'); if (b) b.scrollTop = 0;
 }
@@ -1889,7 +1893,7 @@ function estAccion(a, val){
 document.addEventListener('change', function(ev){
   var t = ev.target; if (!t || t.id !== 'estDia') return;
   var d = String(t.value || '');
-  if (!esFecha(d) || d > estDiaMax() || d < estDiaMin()) { t.value = esDiaPer(EST.per) ? EST.per.slice(4) : ''; return; }
+  if (!diaOn() || !esFecha(d) || d > estDiaMax() || d < estDiaMin()) { t.value = esDiaPer(EST.per) ? EST.per.slice(4) : ''; return; }
   estAccion('per', d === estDiaMax() ? 'ayer' : 'dia:' + d);
 });
 /* v0.1.14 · el «atrás» del teléfono dentro de Estadística = «‹ Volver». UNA sola entrada propia en el historial mientras Estadística está
@@ -1915,6 +1919,10 @@ window.addEventListener('popstate', function(){
    guarda como lo demás (por local y usuario) y se dibuja al arrancar; sin nada leído, el mosaico NO se ve. */
 var SALUD_MS = 300000;
 function presOn(){ var r = S.salud && S.salud.res; return !!r && String(r.presupuesto_ale_on || '').toUpperCase().split(/[\s,;]+/).indexOf(LOC) >= 0; }
+/* v0.1.14 · vertice 25-dic 11:32: «Otro día» detrás de su leva, APAGADA. flags.estadistica_dia_on de GET /salud, lista de locales como
+   presupuesto_ale_on; "" o ausente = apagada: la fila «Otro día» no se ve y no sale ninguna lectura dia:. El borde de hoy no la manda: nace
+   apagada. Se enciende cuando ale_luz entiende dia:AAAA-MM-GG (C3), poniendo el local en la variable del borde que la expone en /salud. */
+function diaOn(){ var r = S.salud && S.salud.res; return !!r && String(r.estadistica_dia_on || '').toUpperCase().split(/[\s,;]+/).indexOf(LOC) >= 0; }
 function leeSalud(){
   if (VUELO.salud || (S.salud && !S.salud.cache && Date.now() - (S.salud.t || 0) < SALUD_MS)) return;
   VUELO.salud = true;
@@ -1923,7 +1931,8 @@ function leeSalud(){
     clearTimeout(tm); VUELO.salud = false;
     if (!j || typeof j !== 'object') throw { code: 'forma' };
     var fl = j.flags && typeof j.flags === 'object' ? j.flags : {}, lv = fl.presupuesto_ale_on != null ? fl.presupuesto_ale_on : j.presupuesto_ale_on;   // en flags (como las demás) o arriba
-    var res = { presupuesto_ale_on: String(lv == null ? '' : lv), version: String(j.version || '') };
+    var ld = fl.estadistica_dia_on != null ? fl.estadistica_dia_on : j.estadistica_dia_on;   // v0.1.14 · la leva de «Otro día», igual que la de Presupuesto
+    var res = { presupuesto_ale_on: String(lv == null ? '' : lv), estadistica_dia_on: String(ld == null ? '' : ld), version: String(j.version || '') };
     S.salud = { res: res, t: Date.now(), red: '' }; FALLO.salud = null; guarda('salud', res); pintaEP();
   }).catch(function(e){ clearTimeout(tm); VUELO.salud = false; FALLO.salud = { code: (e && e.code) || (e && e.name === 'AbortError' ? 'tardó_demasiado' : 'sin_red'), t: Date.now() }; pintaEP(); });
 }
@@ -2176,6 +2185,7 @@ function pintaDiag(){
   L.push('Estadística (LUZ carta_estadistica): ' + (VUELO.ecarta ? 'leyendo' : fc && fc.code ? codTxt(fc) : cv ? (estApagada('ecarta', 'carta_estadistica') ? 'apagada en el borde' : String(cv.estado || 'sin estado')) + (S.ecarta.cache ? ' (guardado)' : '') : 'se lee al abrir Estadística') + (FIN.ecarta ? ' · ' + hhmm(FIN.ecarta) : '')
     + (EST.paso === 'res' ? estCats().map(function(c){ var kc = estClaveDe(c); return ' · elección ' + estArgDe(c) + ': ' + (VUELO[kc] ? 'leyendo' : FALLO[kc] ? codTxt(FALLO[kc]) : S[kc] ? String(S[kc].res.estado || 'sin estado') : 'sin leer'); }).join('') : ''));   // v0.1.14 · una línea por categoría leída
   var kp = lectorPresupuesto().clave, fs = FALLO.salud, fp = FALLO[kp], Pd = presupuestoDe(S[kp] && S[kp].res);   // v0.1.12 · la clave lleva el año
+  L.push('Otro día (leva estadistica_dia_on de /salud): ' + (S.salud ? (diaOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer'));   // v0.1.14
   L.push('Presupuesto (leva presupuesto_ale_on de /salud): ' + (VUELO.salud ? 'leyendo' : fs && fs.code ? fs.code : S.salud ? (presOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) + (S.salud.cache ? ' (guardado)' : '') : 'sin leer')
     + ' · LUZ presupuesto_ale:' + anioPresupuesto() + ': ' + (VUELO[kp] ? 'leyendo' : fp && fp.code ? codTxt(fp) : Pd.estado ? Pd.estado + (Pd.estado === 'cargado' ? ' · ' + Pd.filas.length + ' filas · versión ' + Pd.version : '') : 'se lee al abrir Presupuesto'));
   var s = window.PinsitaAuth && PinsitaAuth.sesion();
