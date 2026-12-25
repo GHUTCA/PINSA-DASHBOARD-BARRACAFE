@@ -566,7 +566,7 @@
   <div class="top">
     <div class="top-row">
       <button class="btn-atras" id="btnAtras" title="Volver a ATALAYA (sin cerrar sesión)"><span class="fl">‹</span>ATALAYA</button>
-      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v113 · guía BC→cocina (apagada) · aviso OP bajo el recibo · 25dic</span></div>
+      <div class="brand"><svg class="iso" viewBox="0 0 100 100" width="22" height="22" id="isoAtalaya" aria-label="Volver a ATALAYA" role="button" tabindex="0" title="Volver a ATALAYA (sin cerrar sesión)" style="cursor:pointer"><g fill="none" stroke="#D9923F" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M40 28 h6 v8 h8 v-8 h6 v14 H40 Z" fill="#D9923F" stroke="none"/><path d="M42 40 L30 84"/><path d="M58 40 L70 84"/><circle cx="44" cy="60" r="9"/><circle cx="60" cy="60" r="9"/><path d="M40 53 q4 -6 9 -1"/></g><circle cx="44" cy="60" r="3.2" fill="#241F1A"/><circle cx="60" cy="60" r="3.2" fill="#241F1A"/><path d="M50 68 l-3 6 h6 Z" fill="#D9923F"/></svg><span class="opchip" id="opChip">—</span><span class="ver" id="ver">v114 · guía BC→cocina (apagada) · recibo OP sin giro · 25dic</span></div>
       <span class="ctxchip" id="ctxChip" title="Contexto">—</span>
       <span class="ubic" id="ubic">BLocal · ⛑lista+UTM</span>
       <button id="btnRecibos" title="Mis registros de hoy" style="margin-left:auto;background:none;border:1px solid var(--line);border-radius:10px;padding:4px 8px;min-width:64px;min-height:44px;font-size:19px;cursor:pointer;line-height:1.1;touch-action:manipulation;transition:transform .1s">🧾<small style="display:block;font-size:10px;font-weight:700;margin-top:2px">Mis registros</small></button>
@@ -4229,6 +4229,9 @@ function _soloMapaArrancar(){
   var yaAbierto=document.getElementById('mapaOverlay');
   if(yaAbierto && yaAbierto.style.display!=='none') return;   // idempotente: no reabre encima
   if(typeof GIRO_RIESCO==='undefined' || !GIRO_RIESCO.length){
+    // v114 · #35 P3a: con la guía encendida en este local (bandera puesta por el bordo, ver _guiaSinGiroSuave) el aviso no
+    // bloquea: el recibo de cocina queda alcanzable. Sin bandera → el alert de siempre, en el mismo momento.
+    if(typeof _guiaSinGiroSuave==='function' && _guiaSinGiroSuave()) return;
     alert('Este local todavía no tiene el giro del Mapa cargado.\nAvisa a tu Jefe de Local.');
     return;
   }
@@ -5408,6 +5411,40 @@ async function _guiaGet(code){
     return j;
   }catch(e){ return null; } finally { if(tid) clearTimeout(tid); }
 }
+/* [v114 · vertice 14:35] L'OP DI UN LOCALE SENZA GIRO DEL MAPA (oggi bks: GIROS_POR_LOCAL ha solo rsc e cdl).
+   `_soloMapaArrancar` all'apertura dà l'alert bloccante «Este local todavía no tiene el giro…» e nient'altro: fra lo chef
+   e il guía. La via scelta (quella proposta dal vertice):
+   · la bandiera `pinsita_guia_on_<loc>` in localStorage la mette SOLO la GET guias con {ok:true, guias}, e la toglie
+     qualunque altra RISPOSTA (ruta_apagada, leva_spenta, 4xx/5xx, illeggibile). La rete morta (nessuna risposta) non la
+     tocca: non dice niente sulla leva.
+   · al caricamento, con la bandiera, l'alert diventa un avviso NON bloccante nella pagina e l'avviso del guía resta sopra;
+     senza bandiera (leva spenta, o primo caricamento dopo l'accensione) l'alert è quello di sempre, stesso testo e stesso
+     momento; dopo l'OK il guía compare comunque, perché la GET corre lo stesso.
+   ⚠️ È una copia della leva nel telefono, ma decide SOLO se un avviso blocca o no: non apre scritture né porte. Il gesto
+   va comunque al bordo, che risponde con la leva vera. A leva spenta la bandiera non nasce mai: Registro identico. */
+function _guiaBanderaKey(){ return 'pinsita_guia_on_'+CTX_CODE; }
+function _guiaBanderaLeer(j){
+  if(j==null) return;                                     // nessuna risposta: non si sa niente
+  try{
+    if(j.ok===true && Array.isArray(j.guias)) localStorage.setItem(_guiaBanderaKey(), '1');
+    else localStorage.removeItem(_guiaBanderaKey());
+  }catch(e){}
+}
+function _guiaSinGiroSuave(){
+  if(ES_BC || !_guiaSoloMapa()) return false;
+  var on=false; try{ on=(localStorage.getItem(_guiaBanderaKey())==='1'); }catch(e){}
+  if(!on) return false;
+  if(!document.getElementById('guiaSinGiroNota')){
+    var n=document.createElement('div'); n.id='guiaSinGiroNota'; n.setAttribute('role','status');
+    n.style.cssText='position:fixed;top:calc(16px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:50;'+
+      'width:calc(100% - 32px);max-width:520px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;'+
+      'background:var(--panel);color:var(--t2);font-size:13.5px;line-height:1.4;text-align:center';
+    n.innerHTML='Este local todavía no tiene el giro del Mapa cargado. Avisa a tu Jefe de Local.<br>'+
+      '<small style="color:var(--t3)">Si te llega una guía de Bodega Central, la vas a ver abajo.</small>';
+    document.body.appendChild(n);
+  }
+  return true;
+}
 function _guiaProgramar(){
   if(GUIA._tid) clearTimeout(GUIA._tid);
   GUIA._tid=setTimeout(guiaRefrescar, GUIA.estado==='accesa' ? GUIA.POLL_ON_MS : GUIA.POLL_OFF_MS);
@@ -5419,6 +5456,7 @@ async function guiaRefrescar(){
     if(!navigator.onLine) return;
     GUIA.ultimaLectura=Date.now();
     var j=await _guiaGet(ES_BC ? 'bc' : CTX_CODE);
+    if(!ES_BC) _guiaBanderaLeer(j);
     if(j && j.ok===true && Array.isArray(j.guias)){
       GUIA.estado='accesa';
       GUIA.lista=ES_BC ? [] : j.guias.filter(function(g){ return g && g.id_entrega && Array.isArray(g.lineas); });
