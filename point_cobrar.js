@@ -1,4 +1,4 @@
-/* ═══ point_cobrar v0.1.1 · 25-dic-2026 · PROGRAMMATRICE #125 P8 · IL VETRO DEL COBRAR DAVANTI ALLA POINT ═══
+/* ═══ point_cobrar v0.1.2 · 25-dic-2026 · PROGRAMMATRICE #125 P8 · IL VETRO DEL COBRAR DAVANTI ALLA POINT ═══
    Cosa fa: il passo «Enviar a la Point» del COBRAR e la lettura di OGNI risposta che il bordo (via pinsita-pay) può dare, con una frase in
    spagnolo (tú) che dice alla cassa cosa succede e cosa fare. Più il gesto del JL «Revisado en MP · liberar», col PIN scritto qui dal JL
    (il modello di «Autorizar» della sala, snRjApri: il JL scrive il suo PIN sul telefono di chi cobra, il PIN vive solo nel campo e nel corpo
@@ -23,12 +23,27 @@
    ✏️ [v0.1.1 · bordo C2-a giro 8 @ a0750651] Il verbo con la sola `mesa` (il bottone di `mesa_da_guardare`) scioglie anche il cobrado della
       famiglia del conto della mesa. Risposte nuove lette da `leggiLiberar`: `cobrado` 'liberado'|'sin_cobrado'|'sin_conto'; `varios_cobros`
       (niente sciolto); `famiglia_troppo_lunga` col `tetto`; `{reintenta:true, motivo:'conto_cambiado'}` = esito incerto, lo uid_gesto RESTA.
+   ✏️ [v0.1.2 · giro 3 · cura del rosso 4.4b e della misura 3.24 del banco della seconda testa]
+      · REGOLA DELLE FRASI: ogni frase nomina solo un bottone che è visibile nello stato in cui la si legge.
+      · `nada_que_liberar` dal verbo vuol dire che il bordo non ha più niente in sospeso per quel cobro/mesa (`_pointRevisado`: nessun fatto
+        scritto, il segno non c'è o ha un altro idem). Prima la cassa restava `bloccato` col vecchio 409 e la frase chiedeva «Enviar a la Point»,
+        che lì non c'è (4.4b). Ora è come un sì: `S.es` si azzera, torna il bottone ENVIAR, e la frase dice che era già liberato. Se nel frattempo
+        è nato un segno NUOVO (un altro idem), il tocco seguente riceve il suo 409 `cobro_a_revisar` con l'idem nuovo: il bordo resta il giudice.
+      · lo uid_gesto in dubbio vive al massimo UID_DUBBIO_MS dalla sua nascita; dopo, il gesto nasce con uno uid nuovo (vedi la costante).
    Pura dove si può (le funzioni `PC.*` senza DOM né rete); `crea` prende fetch e DOM dal contesto, così si banca senza browser. */
 (function (root) {
   'use strict';
-  var PC_VER = 'point_cobrar v0.1.1';
+  var PC_VER = 'point_cobrar v0.1.2';
   var PAY_DEF = 'https://pinsita-pay.alberto-agostini.workers.dev';
   var TETTO_MS = 10000;   // un tocco aspetta al massimo 10 s, poi «No sé si llegó» (lo stesso idem al ritocco)
+  /* [v0.1.2 · 3.24] quanto vive uno uid_gesto rimasto in dubbio, contato dalla sua NASCITA (il primo «Liberar» che l'ha mandato).
+     Perché un limite: il bordo deduplica `ptrev:<uid>` per sempre. Uno uid in dubbio riusato molto dopo riceve la risposta VECCHIA (dedup,
+     «liberado») anche se intanto è nato un cobrado nuovo, e il vetro direbbe «liberado» su un cobro che è ancora acceso.
+     Perché 10 minuti (una scelta, non una misura): copre il ritento vero dopo una rete persa, che il JL fa davanti allo stesso cobro subito o nei
+     minuti seguenti (ogni tocco aspetta al massimo 10 s); resta corto rispetto al giro che fa nascere un cobrado nuovo sullo stesso conto (un
+     ordine nuovo mandato, pagato alla macchina, il webhook). Oltre il limite uno uid nuovo è innocuo: se il primo gesto era arrivato, il bordo risponde
+     `nada_que_liberar`, che dalla v0.1.2 riporta la cassa al bottone ENVIAR; se non era arrivato, il gesto nuovo libera adesso. */
+  var UID_DUBBIO_MS = 10 * 60 * 1000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function pesos(n) { var v = Math.round(Number(n) || 0); return '$' + String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
@@ -119,7 +134,9 @@
     if (j.reintenta === true) return { tipo: 'dubbio', tieneUid: true, msg: 'La cuenta de la mesa cambió justo ahora: el JL vuelve a escribir su PIN y toca «Liberar», no se duplica.' };
     var e = String(j.error || '');
     if (/^pin_(jl_)?bloqueado/.test(e)) return { tipo: 'no', tieneUid: false, msg: '✋ PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') + '.' };
-    if (e === 'nada_que_liberar') return { tipo: 'no', tieneUid: false, msg: '✋ No había nada que liberar' + (j.cobrado === 'sin_cobrado' && j.mesa !== 'sin_marca' ? ': ese cobro ya no está pendiente' : j.cobrado === 'sin_conto' ? ': la mesa no tiene cuenta hoy' + (j.mesa === 'sin_marca' ? ' y ya no está marcada' : '') : j.mesa === 'sin_marca' ? ': la mesa ya no está marcada' + (j.cobrado === 'sin_cobrado' ? ' y no hay cobros pendientes' : '') : '') + '. Vuelve a tocar «Enviar a la Point».' };
+    /* [v0.1.2 · 4.4b] `nada`: il bordo non ha più niente in sospeso ⇒ jlVai torna allo stato del bottone ENVIAR (S.es azzerato), e la frase
+       nomina quel bottone, che lì c'è */
+    if (e === 'nada_que_liberar') return { tipo: 'nada', tieneUid: false, msg: '✓ No había nada que liberar' + (j.cobrado === 'sin_cobrado' && j.mesa !== 'sin_marca' ? ': ese cobro ya no está pendiente' : j.cobrado === 'sin_conto' ? ': la mesa no tiene cuenta hoy' + (j.mesa === 'sin_marca' ? ' y ya no está marcada' : '') : j.mesa === 'sin_marca' ? ': la mesa ya no está marcada' + (j.cobrado === 'sin_cobrado' ? ' y no hay cobros pendientes' : '') : '') + '. Ya estaba liberado. Vuelve a tocar «Enviar a la Point».' };
     if (e === 'varios_cobros') {
       var n = Array.isArray(j.cobros) ? j.cobros.length : Array.isArray(j.conto_segno) ? j.conto_segno.length : 0;
       return { tipo: 'no', tieneUid: false, msg: '✋ Hay ' + (n > 1 ? n + ' cobros pendientes' : 'varios cobros pendientes') + ' en esta mesa: libéralos uno por uno, desde el cobro de cada cuenta.' };
@@ -141,7 +158,8 @@
     ctx = ctx || {};
     var F = ctx.fetch || (typeof fetch === 'function' ? fetch.bind(root) : null);
     var U = ctx.uid || uidCasuale;
-    var S = { idem: '', vuelo: false, es: null, jl: { aperto: false, uid: '', vuelo: false, msg: '' }, el: null };
+    var ORA = typeof ctx.now === 'function' ? ctx.now : function () { return Date.now(); };   // [v0.1.2] l'orologio dello uid in dubbio (il banco lo sposta)
+    var S = { idem: '', vuelo: false, es: null, jl: { aperto: false, uid: '', uidTs: 0, vuelo: false, msg: '' }, el: null };
 
     function on() { return levaOn(ctx.flags, ctx.local); }
 
@@ -161,7 +179,7 @@
       if (!on() || !F) return 'spenta';
       if (S.vuelo) return 'in_volo';
       if (!S.idem) S.idem = U('pc');
-      S.vuelo = true; S.jl = { aperto: false, uid: '', vuelo: false, msg: '' }; pinta();
+      S.vuelo = true; S.jl = { aperto: false, uid: '', uidTs: 0, vuelo: false, msg: '' }; pinta();
       var r = await chiama(String(ctx.payUrl || PAY_DEF) + '/point/orden', { local: ctx.local, conto_id: ctx.conto_id, parte: ctx.parte == null ? null : ctx.parte, terminal: ctx.terminal, idem: S.idem, token: ctx.token });
       S.vuelo = false;
       var es = leggiOrden(r.status, r.j);
@@ -171,7 +189,7 @@
     }
 
     function jlApri() { if (!on() || !S.es || !datiLiberar(S.es, ctx).ok) return false; S.jl.aperto = true; S.jl.msg = ''; pinta(); return true; }
-    function jlChiudi() { if (S.jl.vuelo) return; var u = S.jl.uid; S.jl = { aperto: false, uid: u, vuelo: false, msg: '' }; pinta(); }
+    function jlChiudi() { if (S.jl.vuelo) return; var u = S.jl.uid, ut = S.jl.uidTs; S.jl = { aperto: false, uid: u, uidTs: ut, vuelo: false, msg: '' }; pinta(); }
 
     /* il tocco «Liberar» del JL: il PIN arriva dal campo, parte nel corpo, e si toglie da tutti e due */
     async function jlVai(pinDato) {
@@ -180,7 +198,12 @@
       var inp = S.el && S.el.querySelector ? S.el.querySelector('#pcPin') : null;
       var pin = String(pinDato != null ? pinDato : (inp && inp.value) || '').replace(/\D/g, ''); if (inp) inp.value = '';
       if (pin.length < 4) { S.jl.msg = 'Escribe el PIN del JL.'; pinta(); return 'pin'; }
+      /* [v0.1.2 · 3.24] lo uid in dubbio si riusa solo se è nato da meno di UID_DUBBIO_MS; dopo il gesto nasce con uno uid nuovo. Un secondo
+         gesto su un cobro che il primo aveva già liberato riceve `nada_que_liberar`, che riporta al bottone ENVIAR: innocuo */
+      var ora = ORA();
+      if (S.jl.uid && !(ora - (Number(S.jl.uidTs) || 0) < UID_DUBBIO_MS)) { S.jl.uid = ''; S.jl.uidTs = 0; }
       if (!S.jl.uid) S.jl.uid = U('ptrev');
+      if (!S.jl.uidTs) S.jl.uidTs = ora;   // la nascita dello uid (uidTs torna 0 ogni volta che lo uid si butta)
       var corpo = { action: 'revisadoMpLiberar', local: ctx.local, app: ctx.app || 'sala', cli_ver: PC_VER, uid_gesto: S.jl.uid, pin_jl: pin };
       if (ctx.dispositivo_id) corpo.dispositivo_id = String(ctx.dispositivo_id);
       for (var k in d.body) corpo[k] = d.body[k];
@@ -190,8 +213,9 @@
       corpo.pin_jl = '';
       S.jl.vuelo = false;
       var l = leggiLiberar(r.j);
-      if (!l.tieneUid) S.jl.uid = '';
-      if (l.tipo === 'ok') { S.es = null; S.jl = { aperto: false, uid: '', vuelo: false, msg: l.msg }; }
+      if (!l.tieneUid) { S.jl.uid = ''; S.jl.uidTs = 0; }
+      /* [v0.1.2 · 4.4b] `nada` come un sì: niente più in sospeso al bordo ⇒ via il vecchio 409, torna il bottone ENVIAR che la frase nomina */
+      if (l.tipo === 'ok' || l.tipo === 'nada') { S.es = null; S.jl = { aperto: false, uid: '', uidTs: 0, vuelo: false, msg: l.msg }; }
       else S.jl.msg = l.msg;
       pinta();
       return l.tipo;
@@ -236,7 +260,7 @@
     return { monta: monta, tocca: tocca, jlApri: jlApri, jlVai: jlVai, jlChiudi: jlChiudi, html: html, on: on, stato: function () { return S; } };
   }
 
-  var PC = { VER: PC_VER, levaOn: levaOn, leggiOrden: leggiOrden, leggiLiberar: leggiLiberar, datiLiberar: datiLiberar, FRASI: FRASI, crea: crea };
+  var PC = { VER: PC_VER, UID_DUBBIO_MS: UID_DUBBIO_MS, levaOn: levaOn, leggiOrden: leggiOrden, leggiLiberar: leggiLiberar, datiLiberar: datiLiberar, FRASI: FRASI, crea: crea };
   root.PointCobrar = PC;
   if (typeof module === 'object' && module && module.exports) module.exports = PC;
 })(typeof window !== 'undefined' ? window : globalThis);
