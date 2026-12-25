@@ -210,7 +210,7 @@
     <div class="yo"><b id="yo">—</b><em>JL</em><button class="salir" id="jlPushB" type="button" hidden onclick="jlPushToggle()"></button><button class="salir" id="salirB" type="button" hidden onclick="jlSalir('salir')">Salir</button></div>
     <div class="dockrow" id="dockRow"></div>
   </div>
-  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.106</span></div>
+  <div class="edad" id="edad"><span id="edadT">leyendo la sala…</span><span class="ver" id="ver">jl v0.6.107</span></div>
   <div id="tiraSlot"></div>
   <div class="body" id="body"></div>
   <div class="dock">
@@ -227,7 +227,7 @@
 'use strict';
 /* [28-nov · v0.6.36 · 🛎 SALA V35 · 🎛 CTRL BKP «LA «v0.6.31» DI EDUARDO NON È UN TELEFONO VECCHIO»] UNA versione sola: si legge dal #ver (r. sopra),
    che il deploy bumpa. Prima `JL_VER` era scritto a mano ed era fermo a 0.6.31 dalla v0.6.32: lo schermo e il `cli_ver` al bordo mentivano. Come `SN_VER`. */
-var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.106'; })();
+var JL_VER = (function () { try { var e = document.getElementById('ver'), x = /^(jl v[0-9.]+)/.exec(String((e && e.textContent) || '').trim()); if (x) return x[1]; } catch (e) {} return 'jl v0.6.107'; })();
 var QS = new URLSearchParams(location.search);
 var CFG = {
   BORDE: 'https://pinsita-borde.alberto-agostini.workers.dev',
@@ -2715,26 +2715,55 @@ async function cxManda(m) {
      (il PIN della sessione, come il canje). Spenta: nessun bottone, la riga della v0.6.103 byte per byte;
    · `uid_gesto` nasce UNA volta per mesa al primo «Liberar» e resta fino a un esito certo: il ritento («No sé si llegó») manda lo stesso uid;
    · nessuna schermata aspetta la rete: solo il tocco aspetta il bordo, con un tetto di 8 s; nessun ritento da solo;
-   · ogni rifiuto ha la sua frase (tú); uno sconosciuto dice il suo nome. */
+   · ogni rifiuto ha la sua frase (tú); uno sconosciuto dice il suo nome.
+   ✏️ [25-dic · v0.6.107 · #125 P8 giro 2 · bordo C2-a giro 8 @ a0750651] con la SOLA mesa il bordo scioglie anche il `cobrado` della famiglia del
+   conto della mesa. La risposta: `ok:true` con `liberado_cobrado` (oggetto o null), `liberada_mesa`, `cobrado` 'liberado'|'sin_cobrado'|'sin_conto',
+   `mesa` 'liberada'|'sin_marca', `conto_mesa`. Il vetro dice COSA ha liberato (ptFattoOk): il cobro (± la mesa), solo la mesa, niente
+   (`nada_que_liberar` col perché per parte, ptNada). `varios_cobros` (definitivo, niente sciolto): quanti sono e che si liberano dalla caja,
+   uno per uno (lì c'è l'idem di ciascuno). `famiglia_troppo_lunga` col `tetto`. `{reintenta:true, motivo:'conto_cambiado'}` (il conto della
+   mesa è cambiato fra le due letture, niente scritto): lo uid_gesto RESTA e il ritocco manda lo STESSO, come una rete incerta. Il campo
+   `cobrado` della risposta il vetro lo leggeva solo nel point_cobrar.js; qui nasce letto coi valori nuovi. */
 var PT = { m: '', uid: {}, vuelo: false, msg: '' };   // uid: per mesa, fino all'esito
 var PT_FRASI = { leva_spenta: 'La Point no está activa en este local.', pin_jl_requerido: 'Lo libera solo el JL con su PIN.', pin_jl_invalido: 'Tu PIN no vale ahora: vuelve a entrar.',
   nada_que_liberar: 'Esta mesa no tiene nada que liberar en la Point.', mesa_invalida: 'No reconozco esta mesa.', uid_gesto_invalido: 'Vuelve a tocar «Liberar».' };
+/* pura · [v0.6.107] il sì del bordo, detto per quello che ha liberato davvero */
+function ptFattoOk(m, j) {
+  var co = !!j.liberado_cobrado || j.cobrado === 'liberado', me = !!j.liberada_mesa || j.mesa === 'liberada';
+  var q = j.quien ? ' · por ' + String(j.quien).slice(0, 60) : '';
+  if (co && me) return '✓ Mesa ' + m + ': cobro liberado y mesa revisada · la Point quedó libre' + q;
+  if (co) return '✓ Mesa ' + m + ': cobro liberado · la Point quedó libre' + q;
+  if (me) return '✓ Mesa ' + m + ': mesa liberada · ' + (j.cobrado === 'sin_conto' ? 'no tiene cuenta hoy' : 'no había cobros pendientes') + ' · la Point quedó libre' + q;
+  return '✓ Mesa ' + m + ': la Point quedó liberada' + q;   // un sì senza dettaglio (un bordo più vecchio): la frase della v0.6.106
+}
+/* pura · [v0.6.107] il «niente» con il perché per parte */
+function ptNada(m, j) {
+  var c = j.cobrado === 'sin_conto' ? 'la mesa no tiene cuenta hoy' : j.cobrado === 'sin_cobrado' ? 'no hay cobros pendientes' : '';
+  var s = j.mesa === 'sin_marca' ? (j.cobrado === 'sin_conto' ? 'no estaba marcada' : 'la mesa no estaba marcada') : '';
+  return (c || s) ? 'Mesa ' + m + ': no había nada que liberar · ' + [c, s].filter(Boolean).join(' y ') + '.' : PT_FRASI.nada_que_liberar;
+}
 function jlPtOn() { return !DEMO && salLocale('point_pago_on') && !!SES.pin; }
 function jlPtBoton(x) { return jlPtOn() ? '<button class="azione" style="margin-top:4px" data-a="ptAbre" data-k="' + esc(String(x.m)) + '">Revisado en MP · liberar</button>' : ''; }
 function jlPtRiga(x) {
   var m = String(x.m), dub = !!PT.uid[m];
   return '<div class="vetro alerta" style="margin:6px 0 0"><p style="color:var(--ink);font-weight:700">Mesa ' + esc(m) + ' · liberar la Point</p>' +
-    '<p>Úsalo solo después de mirar la mesa, cuando la caja ve «Esta mesa hay que mirarla antes de cobrar».</p>' +
-    '<p style="font-size:12px;color:var(--ink2)">Si la caja ve «Hay un cobro en MP que no está en el sistema», revisa en MP y libéralo en la caja con tu PIN: ahí está el dato del cobro.</p>' +
+    '<p>Úsalo solo después de mirar la mesa y MP. Libera la mesa marcada y, si hay uno solo, el cobro en MP que no está en el sistema.</p>' +
+    '<p style="font-size:12px;color:var(--ink2)">Si hay más de un cobro pendiente en la mesa, libéralos desde la caja con tu PIN, uno por uno: ahí está el dato de cada cobro.</p>' +
     (dub && !PT.vuelo ? '<p style="font-size:12px;color:var(--ink2)">Es el mismo toque de antes: no se duplica.</p>' : '') +
     (PT.msg ? '<p style="color:' + (PT.msg.indexOf('✓') === 0 ? 'var(--ok)' : 'var(--urge)') + ';font-weight:700">' + esc(PT.msg) + '</p>' : '') +
     '<div class="fila2"><button class="azione" data-a="ptNo"' + (PT.vuelo ? ' disabled' : '') + '>Volver</button><button class="azione rojo" data-a="ptSi" data-k="' + esc(m) + '"' + (PT.vuelo ? ' disabled' : '') + '>' +
     (PT.vuelo ? '…' : 'Liberar la mesa ' + esc(m)) + '</button></div><p style="font-size:11px;color:var(--ink3)">Queda firmado a tu nombre.</p></div>';
 }
 /* pura: il messaggio di un esito che non è un sì */
-function ptFrase(j) {
+function ptFrase(j, m) {
   if (!j) return '⏳ No sé si llegó: toca de nuevo, no se duplica.';
+  if (j.reintenta === true) return '⏳ La cuenta de la mesa cambió justo ahora: toca de nuevo, es el mismo toque y no se duplica.';   // [v0.6.107] conto_cambiado
   if (/^pin_(jl_)?bloqueado/.test(String(j.error))) return '✋ PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '');
+  if (j.error === 'varios_cobros') {   // [v0.6.107] niente sciolto: si liberano dalla caja, che ha l'idem di ciascuno
+    var n = Array.isArray(j.cobros) ? j.cobros.length : Array.isArray(j.conto_segno) ? j.conto_segno.length : 0;
+    return '✋ Hay ' + (n > 1 ? n + ' cobros pendientes' : 'varios cobros pendientes') + ' en esta mesa: libéralos desde la caja, uno por uno.';
+  }
+  if (j.error === 'famiglia_troppo_lunga') return '✋ La cuenta de esta mesa junta demasiadas cuentas' + (+j.tetto ? ' (más de ' + Math.floor(+j.tetto) + ')' : '') + ': no se puede liberar desde aquí. Cobra de otra forma y avisa a administración.';
+  if (j.error === 'nada_que_liberar') return '✋ ' + ptNada(String(m == null ? '' : m), j);
   return '✋ ' + (PT_FRASI[j.error] || ('No se pudo liberar (' + String(j.error || 'sin respuesta').slice(0, 40) + ').'));
 }
 function ptAzione(a, k) {
@@ -2755,10 +2784,12 @@ async function ptManda(m) {
   clearTimeout(to); PT.vuelo = false;
   if (j && j.ok === true) {
     delete PT.uid[m]; PT.m = ''; PT.msg = '';
-    CJ.msg = '✓ Mesa ' + m + ': la Point quedó liberada' + (j.quien ? ' · por ' + String(j.quien) : '');
+    CJ.msg = ptFattoOk(m, j);   // [v0.6.107] cosa ha liberato: il cobro, la mesa, o tutti e due
   } else {
-    if (j && j.ok === false && (j.definitivo || j.borde)) delete PT.uid[m];   // un no del bordo non ha scritto niente: il prossimo tocco è un gesto nuovo
-    PT.msg = ptFrase(j);
+    /* un no del bordo non ha scritto niente: il prossimo tocco è un gesto nuovo. [v0.6.107] TRANNE `reintenta` (conto_cambiado): lì il ritocco
+       è lo STESSO gesto, come dopo una rete incerta (il bordo non ha scritto `ptrev:<uid>` e rilegge tutto) */
+    if (j && j.ok === false && j.reintenta !== true && (j.definitivo || j.borde)) delete PT.uid[m];
+    PT.msg = ptFrase(j, m);
   }
   jlPinta(true);
 }

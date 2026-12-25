@@ -1,4 +1,4 @@
-/* ═══ point_cobrar v0.1.0 · 25-dic-2026 · PROGRAMMATRICE #125 P8 · IL VETRO DEL COBRAR DAVANTI ALLA POINT ═══
+/* ═══ point_cobrar v0.1.1 · 25-dic-2026 · PROGRAMMATRICE #125 P8 · IL VETRO DEL COBRAR DAVANTI ALLA POINT ═══
    Cosa fa: il passo «Enviar a la Point» del COBRAR e la lettura di OGNI risposta che il bordo (via pinsita-pay) può dare, con una frase in
    spagnolo (tú) che dice alla cassa cosa succede e cosa fare. Più il gesto del JL «Revisado en MP · liberar», col PIN scritto qui dal JL
    (il modello di «Autorizar» della sala, snRjApri: il JL scrive il suo PIN sul telefono di chi cobra, il PIN vive solo nel campo e nel corpo
@@ -14,13 +14,19 @@
       ogni ritocco finché l'esito non è certo (nessuna risposta, `reintenta`); muore con un sì, con un no definitivo, o se pay dice
       `idem_nuevo` (l'ordine è stato annullato su MP). Lo stesso per `uid_gesto` del JL.
    🔑 Nessun ritento da solo: ogni chiamata parte da un tocco. Nessun errore muto: ogni risposta, anche sconosciuta, ha una frase.
-   ⚠️ I campi del 409 che servono al JL (`idem`, `conto_segno`, `mesa`) oggi pay NON li inoltra (pinsita-pay ramo p125-point-c2b @ d8b1d2ed,
-      `leggiImportoBordo`: passa solo `error`, `definitivo` e `order_id` di `orden_en_curso`). Qui si leggono se ci sono; senza `idem` il
-      cobrado non si può liberare da questo vetro e la frase lo dice.
+   ✏️ [v0.1.1 · giro 2] I campi del 409: pay li inoltra (pinsita-pay ramo p125-point-c2b @ c51694db, `campi409Bordo` dentro
+      `leggiImportoBordo`), in WHITELIST costruita e validata per tipo: `idem`, `conto_segno`, `conto_otro`, `mesa`, `terminal`, `tetto`,
+      `order_id`, più `error` e `definitivo`. Un campo invalido pay lo scarta e il resto passa: qui ognuno si legge SE c'è, mai dato per certo.
+      Chi li usa: il bottone liberar della cassa (`conto_id` = `conto_segno`, o il conto toccato se il bordo non lo nomina perché il segno è
+      sul conto stesso, + `idem`; per `mesa_da_guardare` la `mesa`); le frasi (`terminal` di orden_en_curso, `tetto` di famiglia_troppo_lunga,
+      la `mesa` dei tre 409 della mesa). Senza `idem` il cobrado non si libera da questo vetro e la frase lo dice (un pay vecchio).
+   ✏️ [v0.1.1 · bordo C2-a giro 8 @ a0750651] Il verbo con la sola `mesa` (il bottone di `mesa_da_guardare`) scioglie anche il cobrado della
+      famiglia del conto della mesa. Risposte nuove lette da `leggiLiberar`: `cobrado` 'liberado'|'sin_cobrado'|'sin_conto'; `varios_cobros`
+      (niente sciolto); `famiglia_troppo_lunga` col `tetto`; `{reintenta:true, motivo:'conto_cambiado'}` = esito incerto, lo uid_gesto RESTA.
    Pura dove si può (le funzioni `PC.*` senza DOM né rete); `crea` prende fetch e DOM dal contesto, così si banca senza browser. */
 (function (root) {
   'use strict';
-  var PC_VER = 'point_cobrar v0.1.0';
+  var PC_VER = 'point_cobrar v0.1.1';
   var PAY_DEF = 'https://pinsita-pay.alberto-agostini.workers.dev';
   var TETTO_MS = 10000;   // un tocco aspetta al massimo 10 s, poi «No sé si llegó» (lo stesso idem al ritocco)
 
@@ -72,15 +78,20 @@
     var e = String(j.error || '').slice(0, 40), f = FRASI[e];
     var r = { tipo: 'rifiuto', tieneIdem: false, tit: f ? f.tit : 'La Point no pudo cobrar', txt: f ? f.txt : 'Avisa al JL (' + (e || ('error ' + (Number(status) || '?'))) + ').', jl: f && f.jl ? f.jl : null, j: j };
     if (e === 'orden_en_curso' && j.terminal) r.txt += ' Máquina: ' + String(j.terminal).slice(0, 40) + '.';
+    /* [v0.1.1] i campi che pay ora inoltra (whitelist del 409): ognuno solo se c'è e ha la forma giusta */
+    if (e === 'famiglia_troppo_lunga' && typeof j.tetto === 'number' && j.tetto > 0) r.txt += ' Son más de ' + Math.floor(j.tetto) + ' cuentas juntas.';
+    if ((e === 'mesa_con_otro_conto' || e === 'mesa_ignota' || e === 'mesa_da_guardare') && typeof j.mesa === 'string' && j.mesa) r.tit = 'Mesa ' + j.mesa.slice(0, 12) + ' · ' + r.tit;
     return r;
   }
 
-  /* PURA · cosa serve al JL per liberare: dal 409 (pay ramo futuro) e dal contesto del COBRAR. → { ok, body? , manca? } */
+  /* PURA · cosa serve al JL per liberare: dal 409 (pay c51694db, la whitelist) e dal contesto del COBRAR. → { ok, body? , manca? }
+     cobrado: `conto_id` = il `conto_segno` del 409 (il conto della famiglia che porta il segno); se il bordo non lo nomina il segno è sul conto
+     toccato (point_borde.js `pointValidaRevisado`). `idem` = l'idem del segno (non quello del tocco della cassa): senza, niente bottone. */
   function datiLiberar(es, ctx) {
     if (!es || es.tipo !== 'rifiuto' || !es.jl) return { ok: false, manca: 'nada' };
     var j = es.j || {};
     if (es.jl === 'cobrado') {
-      var conto = String(j.conto_segno || ctx.conto_id || '').trim(), idem = String(j.idem || '').trim();
+      var conto = String((typeof j.conto_segno === 'string' && j.conto_segno) || ctx.conto_id || '').trim(), idem = String(typeof j.idem === 'string' ? j.idem : '').trim();
       if (!idem || !conto) return { ok: false, manca: 'idem' };
       return { ok: true, body: { conto_id: conto, idem: idem } };
     }
@@ -94,16 +105,26 @@
     uid_gesto_invalido: 'Vuelve a tocar «Liberar».', conto_id_invalido: 'No reconozco la cuenta del cobro.', idem_invalido: 'No reconozco el cobro.',
     mesa_invalida: 'No reconozco la mesa.', famiglia_troppo_lunga: 'La cuenta tiene demasiadas cuentas juntas: no se puede liberar desde aquí.'
   };
-  /* PURA · la lettura della risposta del verbo `revisadoMpLiberar`. → { tipo: 'ok'|'dubbio'|'no', tieneUid, msg } */
+  /* PURA · la lettura della risposta del verbo `revisadoMpLiberar`. → { tipo: 'ok'|'dubbio'|'no', tieneUid, msg }
+     [v0.1.1] il campo `cobrado` coi valori del giro 8: 'liberado' (anche dal bottone della mesa), 'sin_cobrado', 'sin_conto' (la mesa non ha conto
+     oggi); `varios_cobros`, `famiglia_troppo_lunga` col tetto; `reintenta` (conto_cambiado) = incerto, lo uid resta come per la rete. */
   function leggiLiberar(j) {
     if (!j || typeof j !== 'object') return { tipo: 'dubbio', tieneUid: true, msg: 'No sé si llegó: el JL vuelve a escribir su PIN y toca «Liberar», no se duplica.' };
     if (j.ok === true) {
-      var que = j.liberado_cobrado && j.liberada_mesa ? 'Cobro y mesa liberados' : j.liberado_cobrado ? 'Cobro liberado' : j.liberada_mesa ? 'Mesa ' + j.liberada_mesa + ' liberada' : 'Liberado';
-      return { tipo: 'ok', tieneUid: false, msg: '✓ ' + que + (j.quien ? ' por ' + j.quien : '') + (j.ts ? ' a las ' + hora(j.ts) : '') + '. Ya puedes volver a cobrar con la Point.' };
+      var co = !!j.liberado_cobrado || j.cobrado === 'liberado', me = j.liberada_mesa;
+      var que = co && me ? 'Cobro y mesa liberados' : co ? 'Cobro liberado' : me ? 'Mesa ' + me + ' liberada' : 'Liberado';
+      var nota = !co && me && j.cobrado === 'sin_cobrado' ? ' No había cobros pendientes.' : !co && me && j.cobrado === 'sin_conto' ? ' La mesa no tiene cuenta hoy.' : '';
+      return { tipo: 'ok', tieneUid: false, msg: '✓ ' + que + (j.quien ? ' por ' + j.quien : '') + (j.ts ? ' a las ' + hora(j.ts) : '') + '.' + nota + ' Ya puedes volver a cobrar con la Point.' };
     }
+    if (j.reintenta === true) return { tipo: 'dubbio', tieneUid: true, msg: 'La cuenta de la mesa cambió justo ahora: el JL vuelve a escribir su PIN y toca «Liberar», no se duplica.' };
     var e = String(j.error || '');
     if (/^pin_(jl_)?bloqueado/.test(e)) return { tipo: 'no', tieneUid: false, msg: '✋ PIN bloqueado' + (+j.faltan_s ? ' · espera ' + Math.ceil(+j.faltan_s / 60) + ' min' : '') + '.' };
-    if (e === 'nada_que_liberar') return { tipo: 'no', tieneUid: false, msg: '✋ No había nada que liberar' + (j.cobrado === 'sin_cobrado' ? ': ese cobro ya no está pendiente' : j.mesa === 'sin_marca' ? ': la mesa ya no está marcada' : '') + '. Vuelve a tocar «Enviar a la Point».' };
+    if (e === 'nada_que_liberar') return { tipo: 'no', tieneUid: false, msg: '✋ No había nada que liberar' + (j.cobrado === 'sin_cobrado' && j.mesa !== 'sin_marca' ? ': ese cobro ya no está pendiente' : j.cobrado === 'sin_conto' ? ': la mesa no tiene cuenta hoy' + (j.mesa === 'sin_marca' ? ' y ya no está marcada' : '') : j.mesa === 'sin_marca' ? ': la mesa ya no está marcada' + (j.cobrado === 'sin_cobrado' ? ' y no hay cobros pendientes' : '') : '') + '. Vuelve a tocar «Enviar a la Point».' };
+    if (e === 'varios_cobros') {
+      var n = Array.isArray(j.cobros) ? j.cobros.length : Array.isArray(j.conto_segno) ? j.conto_segno.length : 0;
+      return { tipo: 'no', tieneUid: false, msg: '✋ Hay ' + (n > 1 ? n + ' cobros pendientes' : 'varios cobros pendientes') + ' en esta mesa: libéralos uno por uno, desde el cobro de cada cuenta.' };
+    }
+    if (e === 'famiglia_troppo_lunga' && +j.tetto > 0) return { tipo: 'no', tieneUid: false, msg: '✋ ' + FRASI_JL.famiglia_troppo_lunga + ' Son más de ' + Math.floor(+j.tetto) + '. Cobra de otra forma y avisa a administración.' };
     return { tipo: 'no', tieneUid: !(j.definitivo || j.borde), msg: '✋ ' + (FRASI_JL[e] || ('No se pudo liberar (' + (e || 'sin respuesta').slice(0, 40) + ').')) };
   }
 
