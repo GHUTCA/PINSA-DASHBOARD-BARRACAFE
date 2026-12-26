@@ -598,7 +598,7 @@ button.ep-pr{cursor:pointer}
   </div>
 
   <footer>Sólo lectura, salvo tus respuestas en Casos (cuando está encendida). Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.15 · 26-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+    <br><span id="ver">app_ale v0.1.16 · 26-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -2142,7 +2142,10 @@ function pintaEP(){ mosaicoPres(); mosaicoCas(); pintaEst(); pintaPres(); pintaC
    · Escritura: la respuesta entra en una bandeja del teléfono (G + 'cas_out') con su uid, que nace AQUÍ, y sale por POST /guardian/respuesta;
      sin red se queda en la bandeja y se reintenta (al volver a la app, cada 30 s mientras haya pendientes). El mismo uid dos veces = una
      respuesta (el borde devuelve la de antes). Ninguna pantalla espera la red: el caso se marca «enviando…» al instante.
-   · Nunca un nombre en pantalla: el borde manda el cargo y una clave de grupo; aquí se numera «Garzón 1, Garzón 2…». */
+   · El nombre (v0.1.16): el borde lo manda SOLO a la sesión GG (`nombre`, resuelto allá con lo que el borde ya tiene). Si no viene, el cargo y
+     una clave de grupo: aquí se numera «Garzón 1, Garzón 2…». Nunca RUT, correo ni teléfono.
+   · En revisión (v0.1.16): los casos cuya última respuesta es «A revisar» llegan en `revision` y se muestran aparte; se pueden responder de
+     nuevo (un uid nuevo = una fila más; vale la última). «Justificado» sobre un aviso de caja lo cierra. */
 function casOn(){ var r = S.salud && S.salud.res; return !!r && String(r.guardiano_on || '').toUpperCase().split(/[\s,;]+/).indexOf(LOC) >= 0; }
 function mosaicoCas(){
   var on = casOn(), a = $('a-cas'); if (!a) return;
@@ -2172,11 +2175,14 @@ function casTxtMal(t){
   if (t.length < CAS_MIN) return 'Escribe una línea (mínimo ' + CAS_MIN + ' letras)';
   return '';
 }
+/* ¿se puede responder este caso ahora? x = la última respuesta de la bandeja para el caso (o null). Una pendiente no se pisa (dos uid = dos
+   respuestas); un «Justificado» enviado cierra el caso; un «A revisar» enviado deja responder de nuevo (En revisión); una rechazada, también. */
+function casPuede(x){ return !x || x.estado === 'rechazada' || (x.estado === 'enviada' && x.respuesta === 'a_revisar'); }
 function casResponde(hz, respuesta, texto){
   if (!casOn() || !/^[1-9][0-9]{0,17}$/.test(String(hz))) return;
   texto = String(texto || '').replace(/\s+/g, ' ').trim().slice(0, CAS_MAX);
   if (respuesta === 'justificado' && casTxtMal(texto)) return;
-  var ya = casDe(hz); if (ya && ya.estado !== 'rechazada') return;   // una respuesta por caso: la pendiente o la enviada no se pisa (dos uid = dos respuestas)
+  if (!casPuede(casDe(hz))) return;
   var l = casOut().filter(function(x){ return !(x.hallazgo === hz && x.estado === 'rechazada'); });
   l.push({ uid: casUid(), hallazgo: hz, respuesta: respuesta, texto: texto, estado: 'pendiente', t: Date.now() });
   CAS_OUT = l; casGuarda(); CAS_ABRE = ''; CAS_TXT = ''; pintaCasos(); casEnvia();
@@ -2206,11 +2212,14 @@ function casProgramma(){
   if (casOut().some(function(x){ return x.estado === 'pendiente'; })) CAS_T = setTimeout(casEnvia, 30000);
 }
 function casTxtCuanto(n, u){ return n == null ? '' : ' · ' + (u === 'n' ? n + (n === 1 ? ' vez' : ' veces') : u === 'min' ? n + ' min' : peso(n)); }
-function casItem(c){
-  var x = casDe(c.id), h = '<div class="cas-it"><div class="cas-l"><span class="cas-g' + (c.gravedad === 'grave' ? ' grave' : '') + '">' + esc(c.gravedad === 'grave' ? 'grave' : c.gravedad || 'media') + '</span>'
-    + esc(c.titulo || c.caso || 'Caso') + (c.mesa ? ' · mesa ' + esc(c.mesa) : '') + esc(casTxtCuanto(c.cuanto, c.unidad)) + (c.que && c.que !== c.titulo ? '<br><small>' + esc(c.que) + '</small>' : '') + (c.dia ? ' <small>(' + esc(dm(c.dia)) + ')</small>' : '') + '</div>';
+function casItem(c, quien){
+  var rev = c.estado === 'a_revisar', x = casDe(c.id), h = '<div class="cas-it"><div class="cas-l"><span class="cas-g' + (c.gravedad === 'grave' ? ' grave' : '') + '">' + esc(c.gravedad === 'grave' ? 'grave' : c.gravedad || 'media') + '</span>'
+    + (quien ? '<b>' + esc(quien) + '</b> · ' : '') + esc(c.titulo || c.caso || 'Caso') + (c.mesa ? ' · mesa ' + esc(c.mesa) : '') + esc(casTxtCuanto(c.cuanto, c.unidad)) + (c.que && c.que !== c.titulo ? '<br><small>' + esc(c.que) + '</small>' : '') + (c.dia ? ' <small>(' + esc(dm(c.dia)) + ')</small>' : '') + '</div>';
   var id = esc(c.id);
-  if (x && x.estado !== 'rechazada') {
+  if (rev) h += '<div class="cas-r pend">En revisión' + (c.desde ? ' desde ' + esc(hora(c.desde)) : '') + (c.veces > 1 ? ' · ' + esc(c.veces) + ' respuestas' : '') + (c.nota ? ': «' + esc(c.nota) + '»' : '') + '</div>';
+  /* se muestran los botones si se puede responder: sin respuesta, rechazada, o (en revisión) la última fue «A revisar» y ya se envió */
+  var abre = casPuede(x) && (rev || !x || x.estado === 'rechazada');
+  if (x && !abre) {
     h += '<div class="cas-r' + (x.estado === 'pendiente' ? ' pend' : '') + '">' + (x.respuesta === 'justificado' ? 'Justificado: «' + esc(x.texto) + '»' + (c.aviso ? ' (cierra el aviso)' : '') : 'A revisar') + (x.estado === 'pendiente' ? ' · enviando…' : ' · enviado ' + esc(hhmm(x.fin || x.t))) + '</div>';
   } else {
     if (x && x.estado === 'rechazada') h += '<div class="cas-r mal">No se guardó (' + esc(x.error || '¿?') + '). Vuelve a responder.</div>';
@@ -2227,14 +2236,16 @@ function pintaCasos(){
   var h = '';
   if (o.red || o.cache) h += '<div class="ep-nota">' + (o.cache ? 'Guardado ' + esc(hace(o.t)) + '. ' : '') + esc(o.red || '') + '</div>';
   if (r.errores && Object.keys(r.errores).length) h += '<div class="ep-aviso">Falta una parte (' + esc(Object.keys(r.errores).join(', ')) + '): muestro lo que llegó.</div>';
-  var gr = {}, orden = [], cuenta = {}, avs = [];
+  var gr = {}, orden = [], cuenta = {}, avs = [], rv = Array.isArray(r.revision) ? r.revision : [], etq = {};
+  /* la etiqueta de una persona: el nombre si el borde lo mandó (sólo a GG), si no «Garzón 1, Garzón 2…» por clave de grupo, la misma en las dos listas */
+  function quien(c){ var k = c.grupo || '?'; if (!etq[k]) { if (c.nombre) etq[k] = c.nombre; else { var cg = c.cargo || 'Persona'; cuenta[cg] = (cuenta[cg] || 0) + 1; etq[k] = cg + ' ' + cuenta[cg]; } } return etq[k]; }
   (r.casos || []).forEach(function(c){ if (c.aviso) { avs.push(c); return; } var k = c.grupo || '?'; if (!gr[k]) { gr[k] = []; orden.push(k); } gr[k].push(c); });
   if (!orden.length && !avs.length) h += '<div class="ep-vacio"><b>Sin casos abiertos</b>El guardián no encontró nada que responder.</div>';
   orden.forEach(function(k){
-    var c0 = gr[k][0], cg = c0.cargo || 'Persona'; cuenta[cg] = (cuenta[cg] || 0) + 1;
-    h += '<div class="cas-gr"><h4>' + esc(cg + ' ' + cuenta[cg]) + ' · ' + gr[k].length + (gr[k].length === 1 ? ' caso' : ' casos') + '</h4>' + gr[k].map(casItem).join('') + '</div>';
+    h += '<div class="cas-gr"><h4>' + esc(quien(gr[k][0])) + ' · ' + gr[k].length + (gr[k].length === 1 ? ' caso' : ' casos') + '</h4>' + gr[k].map(function(c){ return casItem(c, ''); }).join('') + '</div>';
   });
-  if (avs.length) h += '<div class="cas-gr"><h4>Avisos de caja abiertos · ' + avs.length + '</h4>' + avs.map(casItem).join('') + '</div>';
+  if (avs.length) h += '<div class="cas-gr"><h4>Avisos de caja abiertos · ' + avs.length + '</h4>' + avs.map(function(c){ return casItem(c, c.grupo && c.grupo !== 'g-sin' ? quien(c) : ''); }).join('') + '</div>';
+  if (rv.length) h += '<div class="cas-gr"><h4>En revisión · ' + rv.length + '</h4>' + rv.map(function(c){ return casItem(c, c.grupo && c.grupo !== 'g-sin' ? quien(c) : (c.aviso ? 'Aviso de caja' : '')); }).join('') + '</div>';
   var rp = r.reporte || [], EST_RP = { cuadra: 'sí', no_cuadra: '<b>no</b>', sin_contar: 'sin contar', sin_sistema: 'sin sistema', sin_cruce: 'sin cruce', mesas_abiertas: '<b>mesas abiertas</b>', sin_novedad: 'sin novedad', avisos_sin_respuesta: '<b>avisos</b>' };
   h += '<div class="cas-gr"><h4>Reporte de caja</h4>' + (rp.length ? '<table class="cas-t"><tr><th>Día</th><th>Caja</th><th>Turno</th><th>Estado</th><th>Diferencia</th></tr>' + rp.map(function(x){
     var e = EST_RP[x.estado] || (x.cuadra == null ? '¿?' : x.cuadra ? 'sí' : '<b>no</b>');
@@ -2372,7 +2383,7 @@ function pintaDiag(){
   L.push('Presupuesto (leva presupuesto_ale_on de /salud): ' + (VUELO.salud ? 'leyendo' : fs && fs.code ? fs.code : S.salud ? (presOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) + (S.salud.cache ? ' (guardado)' : '') : 'sin leer')
     + ' · LUZ presupuesto_ale:' + anioPresupuesto() + ': ' + (VUELO[kp] ? 'leyendo' : fp && fp.code ? codTxt(fp) : Pd.estado ? Pd.estado + (Pd.estado === 'cargado' ? ' · ' + Pd.filas.length + ' filas · versión ' + Pd.version : '') : 'se lee al abrir Presupuesto'));
   var fca = FALLO.cas, pen = casOut().filter(function(x){ return x.estado === 'pendiente'; }).length;   // v0.1.15 · Casos: estado y conteos, nunca el texto
-  L.push('Casos (leva guardiano_on de /salud): ' + (S.salud ? (casOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer') + ' · ' + (VUELO.cas ? 'leyendo' : fca && fca.code ? codTxt(fca) : S.cas && S.cas.res ? (S.cas.res.casos || []).length + ' casos (' + (S.cas.res.casos || []).filter(function(c){ return c && c.aviso; }).length + ' avisos)' + (S.cas.cache ? ' (guardado)' : '') : 'sin leer') + ' · bandeja: ' + pen + ' por enviar');
+  L.push('Casos (leva guardiano_on de /salud): ' + (S.salud ? (casOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer') + ' · ' + (VUELO.cas ? 'leyendo' : fca && fca.code ? codTxt(fca) : S.cas && S.cas.res ? (S.cas.res.casos || []).length + ' casos (' + (S.cas.res.casos || []).filter(function(c){ return c && c.aviso; }).length + ' avisos) · ' + (S.cas.res.revision || []).length + ' en revisión' + (S.cas.cache ? ' (guardado)' : '') : 'sin leer') + ' · bandeja: ' + pen + ' por enviar');
   var s = window.PinsitaAuth && PinsitaAuth.sesion();
   var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   L.push('día operativo: ' + diaOperativoHoy() + ' · local ' + LOC);
