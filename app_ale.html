@@ -597,8 +597,8 @@ button.ep-pr{cursor:pointer}
     </section>
   </div>
 
-  <footer>Sólo lectura, salvo tus respuestas en Casos (cuando está encendida). Día operativo de 06:00 a 06:00.
-    <br><span id="ver">app_ale v0.1.16 · 26-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
+  <footer>Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.
+    <br><span id="ver">app_ale v0.1.17 · 26-dic-2026</span> · <span id="quien"></span> · <button type="button" id="salir">Cerrar sesión</button>
     <details class="diag" id="diagBox"><summary>Diagnóstico</summary><pre id="diag"></pre></details></footer>
 </main>
 
@@ -2146,9 +2146,23 @@ function pintaEP(){ mosaicoPres(); mosaicoCas(); pintaEst(); pintaPres(); pintaC
      una clave de grupo: aquí se numera «Garzón 1, Garzón 2…». Nunca RUT, correo ni teléfono.
    · En revisión (v0.1.16): los casos cuya última respuesta es «A revisar» llegan en `revision` y se muestran aparte; se pueden responder de
      nuevo (un uid nuevo = una fila más; vale la última). «Justificado» sobre un aviso de caja lo cierra. */
-function casOn(){ var r = S.salud && S.salud.res; return !!r && String(r.guardiano_on || '').toUpperCase().split(/[\s,;]+/).indexOf(LOC) >= 0; }
+/* v0.1.17 · la leva se lee como levaLocali del borde (turno_apertura.js): "" · "0" · "FALSE" = apagada; "1" · "TRUE" = todos los locales;
+   si no, la lista separada por comas. La misma lectura a los dos lados: el borde contesta si y sólo si aquí se ve la card. */
+function casOn(){
+  var r = S.salud && S.salud.res; if (!r) return false;
+  var v = String(r.guardiano_on == null ? '' : r.guardiano_on).trim().toUpperCase();
+  if (v === '' || v === '0' || v === 'FALSE') return false;
+  if (v === '1' || v === 'TRUE') return true;
+  return v.split(',').map(function(x){ return x.trim(); }).filter(Boolean).indexOf(String(LOC || '').toUpperCase()) >= 0;
+}
+/* v0.1.17 · con la leva apagada el pie dice lo mismo que la versión 0.1.14 (D2); encendida, avisa que Casos escribe */
+var PIE_BASE = 'Sólo lectura: ningún botón escribe nada. Día operativo de 06:00 a 06:00.', PIE_CAS = 'Sólo lectura, salvo tus respuestas en Casos. Día operativo de 06:00 a 06:00.';
+function pieCas(on){
+  var ft = document.querySelector('footer'), n = ft && ft.firstChild; if (!n || n.nodeType !== 3) return;
+  var t = on ? PIE_CAS : PIE_BASE; if (n.nodeValue.trim() !== t) n.nodeValue = t + '\n    ';
+}
 function mosaicoCas(){
-  var on = casOn(), a = $('a-cas'); if (!a) return;
+  var on = casOn(), a = $('a-cas'); pieCas(on); if (!a) return;
   a.classList.toggle('hidden', !on);
   if (!on && ABIERTA === 'cas') abre('', false);
 }
@@ -2168,11 +2182,16 @@ function casGuarda(){ guarda('cas_out', casOut()); }
 function casUid(){ return 'gr-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
 function casDe(hz){ var l = casOut(); for (var i = l.length - 1; i >= 0; i--) if (l[i].hallazgo === hz) return l[i]; return null; }
 /* las reglas de la línea son las del sistema (si no, el sistema la rechaza después): «Justificado» pide 8 letras o más, hasta 300,
-   sin correos, sin números largos (teléfonos) y sin RUT. Se avisa aquí, antes de enviar. */
+   sin correos, sin números largos (teléfonos) y sin RUT. Se avisa aquí, antes de enviar.
+   v0.1.17: las letras se cuentan como el sistema (caracteres, no unidades UTF-16: «😀😀😀😀» son 4); para los números se quitan espacios,
+   puntos, paréntesis, «+» y guiones, y 7 cifras seguidas no pasan («+56 9 8765 4321», «12.345.678-9»). La misma regla que el borde y PG. */
 var CAS_MIN = 8, CAS_MAX = 300;
+function casLargo(t){ return Array.from(String(t == null ? '' : t)).length; }
 function casTxtMal(t){
-  if (t.indexOf('@') >= 0 || /[0-9]{7,}/.test(t) || /[0-9]{1,2}\.[0-9]{3}\.[0-9]{3}/.test(t)) return 'Sin correos, teléfonos ni RUT en la línea';
-  if (t.length < CAS_MIN) return 'Escribe una línea (mínimo ' + CAS_MIN + ' letras)';
+  t = String(t == null ? '' : t);
+  if (t.indexOf('@') >= 0 || /[0-9]{7,}/.test(t.replace(/[\s.()+-]/g, ''))) return 'Sin correos, teléfonos ni RUT en la línea';
+  if (casLargo(t) < CAS_MIN) return 'Escribe una línea (mínimo ' + CAS_MIN + ' letras)';
+  if (casLargo(t) > CAS_MAX) return 'Máximo ' + CAS_MAX + ' letras';
   return '';
 }
 /* ¿se puede responder este caso ahora? x = la última respuesta de la bandeja para el caso (o null). Una pendiente no se pisa (dos uid = dos
@@ -2180,7 +2199,7 @@ function casTxtMal(t){
 function casPuede(x){ return !x || x.estado === 'rechazada' || (x.estado === 'enviada' && x.respuesta === 'a_revisar'); }
 function casResponde(hz, respuesta, texto){
   if (!casOn() || !/^[1-9][0-9]{0,17}$/.test(String(hz))) return;
-  texto = String(texto || '').replace(/\s+/g, ' ').trim().slice(0, CAS_MAX);
+  texto = Array.from(String(texto || '').replace(/\s+/g, ' ').trim()).slice(0, CAS_MAX).join('');   // v0.1.17 · se corta por caracteres, nunca a medio emoji
   if (respuesta === 'justificado' && casTxtMal(texto)) return;
   if (!casPuede(casDe(hz))) return;
   var l = casOut().filter(function(x){ return !(x.hallazgo === hz && x.estado === 'rechazada'); });
@@ -2382,8 +2401,9 @@ function pintaDiag(){
   L.push('Otro día (leva estadistica_dia_on de /salud): ' + (S.salud ? (diaOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer'));   // v0.1.14
   L.push('Presupuesto (leva presupuesto_ale_on de /salud): ' + (VUELO.salud ? 'leyendo' : fs && fs.code ? fs.code : S.salud ? (presOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) + (S.salud.cache ? ' (guardado)' : '') : 'sin leer')
     + ' · LUZ presupuesto_ale:' + anioPresupuesto() + ': ' + (VUELO[kp] ? 'leyendo' : fp && fp.code ? codTxt(fp) : Pd.estado ? Pd.estado + (Pd.estado === 'cargado' ? ' · ' + Pd.filas.length + ' filas · versión ' + Pd.version : '') : 'se lee al abrir Presupuesto'));
-  var fca = FALLO.cas, pen = casOut().filter(function(x){ return x.estado === 'pendiente'; }).length;   // v0.1.15 · Casos: estado y conteos, nunca el texto
-  L.push('Casos (leva guardiano_on de /salud): ' + (S.salud ? (casOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer') + ' · ' + (VUELO.cas ? 'leyendo' : fca && fca.code ? codTxt(fca) : S.cas && S.cas.res ? (S.cas.res.casos || []).length + ' casos (' + (S.cas.res.casos || []).filter(function(c){ return c && c.aviso; }).length + ' avisos) · ' + (S.cas.res.revision || []).length + ' en revisión' + (S.cas.cache ? ' (guardado)' : '') : 'sin leer') + ' · bandeja: ' + pen + ' por enviar');
+  var fca = FALLO.cas, pen = casOn() ? casOut().filter(function(x){ return x.estado === 'pendiente'; }).length : 0;   // v0.1.15 · Casos: estado y conteos, nunca el texto
+  /* v0.1.17 · D2: con la leva apagada el diagnóstico es el de la 0.1.14 */
+  if (casOn()) L.push('Casos (leva guardiano_on de /salud): ' + (S.salud ? (casOn() ? 'encendida para ' + LOC : 'apagada para ' + LOC) : 'sin leer') + ' · ' + (VUELO.cas ? 'leyendo' : fca && fca.code ? codTxt(fca) : S.cas && S.cas.res ? (S.cas.res.casos || []).length + ' casos (' + (S.cas.res.casos || []).filter(function(c){ return c && c.aviso; }).length + ' avisos) · ' + (S.cas.res.revision || []).length + ' en revisión' + (S.cas.cache ? ' (guardado)' : '') : 'sin leer') + ' · bandeja: ' + pen + ' por enviar');
   var s = window.PinsitaAuth && PinsitaAuth.sesion();
   var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   L.push('día operativo: ' + diaOperativoHoy() + ' · local ' + LOC);
